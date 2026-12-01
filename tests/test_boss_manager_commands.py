@@ -2,7 +2,7 @@
 # Kiểm tra các lệnh Telegram mà boss và manager dùng (app/telegram/handlers.py), theo từng vai trò:
 #   - /start, /help: mỗi role thấy đúng phần hướng dẫn của mình
 #   - /tuan, /thang, /dashboard: mọi role dùng được, staff cần có ít nhất một khối dữ liệu
-#     (hiện chỉ có coffee; sau thêm house/misa qua API); dashboard cần khối database (coffee)
+#     (hiện có coffee và nvl; sau thêm house/misa qua API); dashboard cần khối database (coffee, nvl)
 #   - /capquyen, /thuhoi, /quyen: cấp/thu hồi/xem quyền theo KHỐI dữ liệu cho staff
 # Test có fixture api_scopes_config (tests/conftest.py) chạy với cấu hình tương lai có house/misa.
 #   - /users, /adduser, /addadmin, /removeadmin, /removeuser: chỉ admin/owner, chống leo thang
@@ -196,7 +196,7 @@ def test_help_sections_by_role(db, tid, report, grant, admin):
         assert ("/reply" in t) is report
         assert ("/capquyen" in t) is grant and ("/thuhoi" in t) is grant and ("/quyen <id>" in t) is grant
         if grant:
-            assert "theo khối (coffee)" in t      # liệt kê đúng các khối đang cấu hình
+            assert "theo khối (coffee, nvl)" in t      # liệt kê đúng các khối đang cấu hình
         assert ("/adduser" in t) is admin and ("/removeuser" in t) is admin
 
 
@@ -230,7 +230,7 @@ def test_shortcuts_send_fixed_prompt_for_boss_and_manager(db, fn, prompt, tid):
 def test_shortcuts_refused_for_staff_without_any_scope(db, fn, prompt):
     m = FakeMessage()
     run(fn(m, as_user(STAFF_A), None, None))
-    assert m.last == h.MSG_NO_SCOPE.format(scopes="coffee") and db.asked == []
+    assert m.last == h.MSG_NO_SCOPE.format(scopes="coffee, nvl") and db.asked == []
     assert "coffee" in m.last and "house" not in m.last
 
 
@@ -267,7 +267,7 @@ def test_staff_scope_of_other_user_does_not_count(db):
     db.grants = {(str(STAFF_B), "coffee"): None}
     m = FakeMessage()
     run(h.cmd_week(m, as_user(STAFF_A), None, None))
-    assert m.last == h.MSG_NO_SCOPE.format(scopes="coffee") and db.asked == []
+    assert m.last == h.MSG_NO_SCOPE.format(scopes="coffee, nvl") and db.asked == []
 
 
 def test_old_grant_of_scope_not_in_config_does_not_count(db):
@@ -335,10 +335,10 @@ def test_capquyen_grant_makes_shortcut_work_immediately(db):
 
 @pytest.mark.parametrize("scope", ["house", "misa", "base", "dwh.fact_sales", "all", "*"])
 def test_capquyen_unknown_scope_today(db, scope):
-    # Hiện chỉ có khối coffee: house/misa/base chưa có dữ liệu nên chưa cấp được; tên bảng kiểu cũ cũng không
+    # Hiện có khối coffee và nvl: house/misa/base chưa có dữ liệu nên chưa cấp được; tên bảng kiểu cũ cũng không
     m = FakeMessage()
     run(h.cmd_capquyen(m, cmd(f"{STAFF_A} {scope}"), as_user(BOSS), None))
-    assert m.last == f"Không có khối '{scope.lower()}'. Các khối: coffee." and db.grants == {}
+    assert m.last == f"Không có khối '{scope.lower()}'. Các khối: coffee, nvl." and db.grants == {}
 
 
 def test_capquyen_future_api_scope(db, api_scopes_config):
@@ -430,7 +430,8 @@ def test_thuhoi_silent_for_staff(db):
 def test_quyen_self_for_boss_and_manager(db, tid, role):
     m = FakeMessage()
     run(h.cmd_quyen(m, cmd(), as_user(tid), None))
-    assert m.last == f"Bạn - role {role}, xem theo vai trò: coffee (Nyna Coffee (iPOS))"
+    assert m.last == (f"Bạn - role {role}, xem theo vai trò: coffee (Nyna Coffee (iPOS)), "
+                      "nvl (Kho nguyên vật liệu (NVL))")
 
 
 def test_quyen_self_for_boss_with_future_scopes(db, api_scopes_config):

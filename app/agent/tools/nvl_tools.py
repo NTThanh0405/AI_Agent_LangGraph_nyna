@@ -1,0 +1,126 @@
+# app/agent/tools/nvl_tools.py
+# Tool nvl_report: số liệu KHO NVL (schema nvl) bằng các file SQL viết sẵn app/agent/queries/nvl_*.sql.
+# Kỳ do periods.resolve_period tính (LLM chỉ chép cụm thời gian). File SQL đi qua guard.check_template và
+# kiểm tra quyền của người hỏi như các tool khác (nvl_raw luôn bị chặn ở guard + permissions).
+# Lỗi trả về dạng chữ để LLM tự xử lý, không làm sập lượt chạy.
+
+import logging
+from typing import Literal, Optional
+
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import tool
+
+from app.agent.periods import Period, PeriodError, resolve_period
+from app.agent.permissions import PermissionDenied
+from app.agent.tools._queries import QueryFailed, partial_note, run_template_file
+from app.agent.tools.sql_tools import _caller, _cell
+
+logger = logging.getLogger(__name__)
+
+# Tham số tên dùng trong các file nvl_*.sql
+NVL_PARAMS = frozenset({"as_of", "warehouse_code", "from_date", "to_date", "min_pct"})
+MAX_ROWS = 200
+_MAX_OUTPUT_CHARS = 20000
+
+# report -> (file SQL, mô tả cho LLM)
+REPORTS: dict[str, tuple[str, str]] = {
+    "stock_on_hand": ("nvl_stock_on_hand.sql",
+                      "Tồn kho NVL tại ngày gần nhất <= ngày cuối kỳ, của từng kho (cột stock_date)"),
+    "waste": ("nvl_waste.sql", "NVL xuất hủy trong kỳ theo kho × NVL, giá trị lớn trước"),
+    "usage_variance": ("nvl_usage_variance.sql",
+                       "Tiêu hao thực tế so với định mức theo KỲ KIỂM KÊ kết thúc trong kỳ (variance dương = dùng lố)"),
+    "purchase_price_alerts": ("nvl_purchase_price_alerts.sql",
+                              "Lần mua có giá lệch so với lần mua trước từ min_pct trở lên, hoặc giá = 0"),
+    "transfer_pending": ("nvl_transfer_pending.sql",
+                         "Phiếu điều chuyển (theo ngày xuất) chưa nhận hoặc lệch số lượng"),
+    "bom_coverage": ("nvl_bom_coverage.sql", "Độ phủ định mức: tỉ lệ dòng bán đã trừ được NVL, theo kho"),
+    "cost_by_store": ("nvl_cost_by_store.sql", "Chi phí NVL theo định mức theo cửa hàng (để so với doanh thu)"),
+}
+
+ReportName = Literal["stock_on_hand", "waste", "usage_variance", "purchase_price_alerts",
+                     "transfer_pending", "bom_coverage", "cost_by_store"]
+
+
+def _fmt(d) -> str:
+    return d.strftime("%d/%m/%Y")
+
+
+def build_params(report: str, p: Period, warehouse_code: Optional[str], min_pct: Optional[float]) -> dict:
+    """Bộ tham số cho file SQL của `report`. Hàm thuần để test được."""
+    if report == "stock_on_hand":
+        return {"as_of": p.end, "warehouse_code": (warehouse_code or "").strip() or None}
+    params = {"from_date": p.start, "to_date": p.end}
+    if report == "purchase_price_alerts":
+        params["min_pct"] = min_pct
+    return params
+
+
+def format_rows(rows: list[dict], truncated: bool) -> str:
+    if not rows:
+        return "Không có dòng dữ liệu nào."
+    columns = list(rows[0].keys())
+    lines = [" | ".join(columns)]
+    lines += [" | ".join(_cell(r.get(c)) for c in columns) for r in rows]
+    if truncated:
+        lines.append(f"(đã cắt, chỉ hiển thị {MAX_ROWS} dòng đầu; hãy thu hẹp kỳ hoặc tự viết SELECT có lọc)")
+    text = "\n".join(lines)
+    if len(text) > _MAX_OUTPUT_CHARS:
+        text = text[:_MAX_OUTPUT_CHARS] + "\n(đã cắt bớt vì kết quả quá dài)"
+    return text
+
+
+@tool
+async def nvl_report(
+    report: ReportName,
+    period_text: str,
+    config: RunnableConfig,
+    warehouse_code: Optional[str] = None,
+    min_pct: Optional[float] = None,
+) -> str:
+    """Số liệu KHO NGUYÊN VẬT LIỆU (schema nvl) bằng SQL viết sẵn.
+
+    report:
+      - stock_on_hand: tồn kho tại ngày gần nhất <= ngày cuối kỳ của từng kho; warehouse_code (tuỳ chọn) lọc một kho.
+      - waste: xuất hủy trong kỳ theo kho × NVL.
+      - usage_variance: dùng thực tế vs định mức theo kỳ kiểm kê kết thúc trong kỳ.
+      - purchase_price_alerts: giá mua lệch mạnh so với lần trước hoặc giá 0. BẮT BUỘC truyền min_pct, cùng đơn vị
+        với cột nvl.fact_purchase_line.pct_vs_prev (chưa chắc đơn vị thì xem get_sample_rows bảng đó trước).
+      - transfer_pending: phiếu điều chuyển chưa nhận / lệch số lượng (theo ngày xuất).
+      - bom_coverage: độ phủ định mức theo kho.
+      - cost_by_store: chi phí NVL định mức theo cửa hàng.
+    period_text giữ nguyên cụm người dùng nói ("tháng 11", "hôm qua", "từ 01/11/2026 đến 15/11/2026");
+    không tự tính ngày. "Tồn kho hiện tại" thì dùng "hôm nay".
+    """
+    user_id, role = _caller(config)
+    if report not in REPORTS:
+        return f"report không hợp lệ: {report!r}. Có: {', '.join(REPORTS)}."
+    if report == "purchase_price_alerts" and min_pct is None:
+        return ("purchase_price_alerts cần min_pct (ngưỡng lệch giá, cùng đơn vị với cột pct_vs_prev). "
+                "Gọi lại tool và truyền min_pct.")
+    try:
+        p = resolve_period(period_text)
+    except PeriodError as e:
+        return f"Không xác định được khoảng thời gian: {e}"
+
+    file, title = REPORTS[report]
+    try:
+        rows, truncated = await run_template_file(
+            file, build_params(report, p, warehouse_code, min_pct), NVL_PARAMS,
+            role=role, user_id=user_id, max_rows=MAX_ROWS,
+        )
+    except PermissionDenied as e:
+        return f"Không có quyền xem số liệu kho này: {e}"
+    except QueryFailed as e:
+        return f"Không lấy được số liệu kho: {e}."
+
+    if report == "stock_on_hand":
+        head = f"{title}. Ngày cuối kỳ: {_fmt(p.end)}."
+    else:
+        head = f"{title}. Kỳ: {p.label}."
+    lines = [head]
+    if report != "stock_on_hand" and (n := partial_note(p)):
+        lines.append(n)
+    if report == "purchase_price_alerts":
+        lines.append(f"Ngưỡng min_pct = {min_pct}.")
+    lines.append(format_rows(rows, truncated))
+    return "\n".join(lines)

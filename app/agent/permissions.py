@@ -7,6 +7,8 @@
 # Khối source=api (house, misa) không có bảng; quyền gọi API do app/agent/tools/api_tools.py kiểm tra.
 # PostgreSQL chỉ có một role chỉ-đọc dùng chung (agent_readonly) và che cột cá nhân của
 # khách (sql/create_readonly_role.sql).
+# Schema nvl_raw (Excel iPOS thô) bị chặn với MỌI vai trò và mọi khối cấp riêng, theo
+# guard.BLOCKED_SCHEMAS; khớp với REVOKE trong sql/grant_nvl_readonly.sql.
 #
 # Hai nhóm hàm:
 #   - can_access / filter_tables / ensure_access: đồng bộ, CHỈ theo role (staff luôn bị chặn).
@@ -16,15 +18,16 @@
 from typing import Iterable, Optional
 
 from app.agent import scopes
+from app.db.guard import is_blocked_schema
 
 STAFF_ROLE = "staff"
 
 # Khoá: vai trò (chữ thường). Giá trị: tập bảng dạng "schema.table";
 # "*" là mọi bảng, "schema.*" là mọi bảng trong schema đó.
-# boss và manager được xem mọi bảng trong schema dwh, không xem schema khác.
+# boss và manager được xem mọi bảng trong schema dwh (bán hàng) và nvl (kho NVL), không xem schema khác.
 ROLE_TABLES: dict[str, set[str]] = {
-    "boss": {"dwh.*"},
-    "manager": {"dwh.*"},
+    "boss": {"dwh.*", "nvl.*"},
+    "manager": {"dwh.*", "nvl.*"},
     "staff": set(),  # nhân viên: chỉ xem bảng của khối được cấp (config/scopes.yaml)
 }
 
@@ -47,9 +50,9 @@ def is_known_role(role: Optional[str]) -> bool:
 def _match(patterns: set[str], table: str) -> bool:
     """Bảng "schema.table" có khớp tập quyền không."""
     table = table.lower()
-    if table in BLOCKED_TABLES:
-        return False
     schema = table.split(".", 1)[0]
+    if table in BLOCKED_TABLES or is_blocked_schema(schema):
+        return False
     return "*" in patterns or table in patterns or f"{schema}.*" in patterns
 
 

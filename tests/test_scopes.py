@@ -16,13 +16,14 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def test_real_config_has_only_coffee_today():
+def test_real_config_has_coffee_and_nvl_today():
     scopes.load_scopes_config.cache_clear()
     cfg = scopes.load_scopes_config()
-    assert cfg.names() == ["coffee"]
-    assert cfg.db_scopes() == ["coffee"] and cfg.api_scopes() == []
+    assert cfg.names() == ["coffee", "nvl"]
+    assert cfg.db_scopes() == ["coffee", "nvl"] and cfg.api_scopes() == []
     assert cfg.tables_for({"coffee"}) == {"dwh.*"}
-    assert cfg.for_role("boss") == cfg.for_role("manager") == {"coffee"}
+    assert cfg.tables_for({"nvl"}) == {"nvl.*"}
+    assert cfg.for_role("boss") == cfg.for_role("manager") == {"coffee", "nvl"}
     assert cfg.for_role("staff") == set() and cfg.for_role("hacker") == set()
 
 

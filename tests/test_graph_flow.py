@@ -192,7 +192,10 @@ async def test_agents_receive_business_knowledge_and_cache_marker(llms):
     assert "Quy tắc bắt buộc khi viết SQL" in C.extract_text(coder_sys.content)       # sql_examples.md
     chat_sys = C.extract_text(f["supervisor"].calls[0][0].content)
     assert "Ngày Phụ nữ Việt Nam" in chat_sys                                            # calendar.yaml theo kỳ trong brief
-    assert "Chưa rõ" not in chat_sys and "[ĐIỀN" not in chat_sys
+    # Mục "## Chưa rõ ..." của business_context.md bị bỏ cả mục; chữ "Chưa rõ" đứng trong dòng hợp lệ
+    # (vd glossary: khu vực rỗng → "Chưa rõ") vẫn được giữ.
+    assert "## Chưa rõ" not in chat_sys and "KHÔNG được nạp cho agent" not in chat_sys
+    assert "[ĐIỀN" not in chat_sys
 
 
 @pytest.mark.asyncio

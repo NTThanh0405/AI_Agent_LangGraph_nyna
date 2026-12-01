@@ -1,10 +1,10 @@
-# Ví dụ SQL (PostgreSQL, schema dwh)
+# Ví dụ SQL (PostgreSQL, schema dwh và nvl)
 
 > Công thức chỉ số theo `glossary.md`. File này chỉ dạy CÁCH VIẾT SQL cho đúng các công thức đó.
 
 ## Quy tắc bắt buộc khi viết SQL
 
-1. Luôn ghi rõ schema: `dwh.fact_sales`, không viết `fact_sales`. Chỉ một câu SELECT. Không dùng `SELECT *`.
+1. Luôn ghi rõ schema: `dwh.fact_sales`, `nvl.fact_stock_daily`, không viết `fact_sales`. Chỉ một câu SELECT. Không dùng `SELECT *`.
 2. Doanh thu = SUM(`s.final_amount`) trên `dwh.fact_sales` (alias `s`). Không cộng doanh thu từ
    `fact_online_orders` hay `fact_hub_bills` (đơn online và bill HUB đã nằm trong `fact_sales`).
 3. Bill hợp lệ: `s.is_deleted = FALSE`. Luôn có điều kiện này.
@@ -36,6 +36,12 @@
     Đặt alias cột không trùng nhau (ví dụ `doanh_thu`, `so_bill`).
 12. Không truy vấn số điện thoại, email, địa chỉ, ngày sinh của khách: các cột này bị che ở
     tài khoản chỉ-đọc (truy vấn sẽ lỗi quyền). Nhận diện khách bằng `customer_name` và `membership_id`.
+13. Kho NVL: dùng schema `nvl` theo "Quy tắc BẮT BUỘC" trong `nvl_context.md` (đơn vị, kỳ kiểm kê, điều chuyển
+    nội bộ, giá NULL = chưa có giá). KHÔNG BAO GIỜ dùng schema `nvl_raw` (bị chặn). Ngày trong `nvl` là cột
+    DATE ngày Việt Nam (`date`, `doc_date`, `sale_date`, `from_date`/`to_date`), lọc bằng literal `DATE 'YYYY-MM-DD'`.
+    Ưu tiên tool `nvl_report` (SQL viết sẵn) với report = `stock_on_hand`, `waste`, `usage_variance`,
+    `purchase_price_alerts`, `transfer_pending`, `bom_coverage`, `cost_by_store`; chỉ tự viết SELECT khi
+    câu hỏi không khớp mục nào.
 
 ---
 
@@ -467,6 +473,98 @@ GROUP BY o.membership_type_name, n.membership_type_name
 ORDER BY so_khach DESC;
 ```
 
+## 20. Tồn kho NVL hiện tại theo cửa hàng
+
+Hỏi: "Sữa đặc còn bao nhiêu ở các quán?", "Tồn kho hôm nay?"
+Lưu ý: dữ liệu kho theo lần nạp file nên ngày gần nhất mỗi kho có thể khác nhau; lấy ngày gần nhất
+của TỪNG kho và hiện cột `ngay_ton`. Không cộng số lượng của các NVL khác nhau.
+
+```sql
+WITH ngay_cuoi AS (
+  SELECT d.warehouse_code, MAX(d.date) AS ngay
+  FROM nvl.fact_stock_daily d
+  WHERE d.date <= DATE '2026-11-30'
+  GROUP BY d.warehouse_code
+)
+SELECT w.name                      AS kho,
+       n.ngay                      AS ngay_ton,
+       m.name                      AS nguyen_lieu,
+       d.close_qty                 AS ton_cuoi,
+       m.base_uom_code             AS don_vi,
+       ROUND(d.close_value, 0)     AS gia_tri_ton
+FROM nvl.fact_stock_daily d
+JOIN ngay_cuoi n         ON n.warehouse_code = d.warehouse_code AND n.ngay = d.date
+JOIN nvl.dim_material m  ON m.code = d.material_code
+JOIN nvl.dim_warehouse w ON w.code = d.warehouse_code
+WHERE m.is_stock_item
+  AND w.is_active
+  AND m.name ILIKE '%sữa đặc%'
+ORDER BY w.name;
+```
+Lọc theo tên NVL thì chạy `SELECT code, name, base_uom_code FROM nvl.dim_material WHERE name ILIKE '%...%'`
+trước để biết đúng NVL, không đoán mã.
+
+## 21. Hao hụt so với định mức theo kỳ kiểm kê
+
+Hỏi: "Tháng 11 quán nào hao hụt nhiều nhất?", "NVL nào dùng lố định mức?"
+Lưu ý: so giữa các NVL / các quán bằng GIÁ TRỊ (`variance_value`), không bằng số lượng.
+Chỉ kỳ có file kiểm kê (`source_report = 'A06'`); luôn nêu kỳ `from_date`–`to_date` của từng kho.
+
+```sql
+SELECT w.name                                    AS kho,
+       MIN(p.from_date)                          AS tu_ngay,
+       MAX(p.to_date)                            AS den_ngay,
+       ROUND(SUM(p.variance_value), 0)           AS chenh_lech_dinh_muc,
+       ROUND(SUM(p.std_usage_value), 0)          AS tieu_hao_dinh_muc,
+       ROUND(100.0 * SUM(p.variance_value) / NULLIF(SUM(p.std_usage_value), 0), 1) AS chenh_lech_pct,
+       COUNT(*) FILTER (WHERE p.variance_value IS NULL) AS so_nvl_chua_co_gia
+FROM nvl.fact_stock_period p
+JOIN nvl.dim_warehouse w ON w.code = p.warehouse_code
+JOIN nvl.dim_material  m ON m.code = p.material_code
+WHERE p.source_report = 'A06'
+  AND m.is_stock_item
+  AND p.to_date BETWEEN DATE '2026-11-01' AND DATE '2026-11-30'
+GROUP BY w.code, w.name
+ORDER BY chenh_lech_dinh_muc DESC NULLS LAST;
+```
+
+## 22. Chi phí NVL định mức so với doanh thu theo cửa hàng (nvl + dwh)
+
+Hỏi: "Tỉ lệ chi phí nguyên liệu trên doanh thu từng quán tuần này?"
+Lưu ý: gộp mỗi bên theo cửa hàng TRƯỚC rồi mới JOIN (tránh nhân dòng như Sai 1). Doanh thu gồm VAT,
+chi phí NVL không → nói rõ đây là số tham khảo (glossary). Kèm độ phủ định mức.
+
+```sql
+WITH nvl_cp AS (
+  SELECT w.fabi_store_id,
+         SUM(u.cost_amount) FILTER (WHERE u.status IN ('OK', 'RESALE_1_1')) AS chi_phi_nvl,
+         COUNT(DISTINCT (u.fabi_sale_key, u.fabi_item_id, u.item_seq))
+           FILTER (WHERE u.status IN ('OK', 'RESALE_1_1'))                   AS dong_ban_co_dinh_muc,
+         COUNT(DISTINCT (u.fabi_sale_key, u.fabi_item_id, u.item_seq))      AS dong_ban
+  FROM nvl.fact_theoretical_usage u
+  JOIN nvl.dim_warehouse w ON w.code = u.warehouse_code
+  WHERE u.sale_date BETWEEN DATE '2026-11-02' AND DATE '2026-11-08'
+  GROUP BY w.fabi_store_id
+),
+dt AS (
+  SELECT st.pos_id, st.store_name, SUM(s.final_amount) AS doanh_thu
+  FROM dwh.fact_sales s
+  JOIN dwh.dim_store st ON st.store_key = s.store_key
+  WHERE s.is_deleted = FALSE
+    AND s.store_key <> -1
+    AND s.tran_date BETWEEN DATE '2026-11-02' AND DATE '2026-11-08'
+  GROUP BY st.pos_id, st.store_name
+)
+SELECT dt.store_name                                                   AS cua_hang,
+       ROUND(dt.doanh_thu, 0)                                          AS doanh_thu,
+       ROUND(n.chi_phi_nvl, 0)                                         AS chi_phi_nvl_dinh_muc,
+       ROUND(100.0 * n.chi_phi_nvl / NULLIF(dt.doanh_thu, 0), 1)       AS ty_le_nvl_pct,
+       ROUND(100.0 * n.dong_ban_co_dinh_muc / NULLIF(n.dong_ban, 0), 1) AS do_phu_dinh_muc_pct
+FROM dt
+LEFT JOIN nvl_cp n ON n.fabi_store_id = dt.pos_id
+ORDER BY ty_le_nvl_pct DESC NULLS LAST;
+```
+
 ---
 
 ## Ví dụ SAI và cách sửa
@@ -536,3 +634,18 @@ FROM dwh.fact_sale_items i JOIN dwh.fact_sales s ON s.sale_key = i.sale_key
 WHERE s.is_deleted = FALSE;
 ```
 Sửa: doanh thu luôn là SUM(`s.final_amount`) trên `fact_sales`; `i.amount` chỉ dùng cho doanh thu theo món.
+
+### Sai 9: cộng số lượng của nhiều NVL khác nhau
+```sql
+-- SAI: g + ml + hộp cộng với nhau là vô nghĩa
+SELECT SUM(d.waste_qty) AS tong_huy FROM nvl.fact_stock_daily d
+WHERE d.date BETWEEN DATE '2026-11-01' AND DATE '2026-11-30';
+```
+Sửa: gộp nhiều NVL thì cộng `waste_value` (đ); số lượng chỉ cộng trong cùng một NVL, kèm `base_uom_code`.
+
+### Sai 10: tính nhập/xuất toàn chuỗi mà giữ điều chuyển nội bộ
+```sql
+-- SAI: hàng chuyển kho tổng → cửa hàng bị đếm 2 lần (xuất ở kho tổng, nhập ở cửa hàng)
+SELECT SUM(m.base_qty) FROM nvl.fact_stock_movement m WHERE m.direction = 1;
+```
+Sửa: thêm `AND m.class NOT IN ('TRANSFER_IN', 'TRANSFER_OUT')` khi tính cho toàn chuỗi.
