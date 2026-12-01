@@ -81,5 +81,11 @@
 - GMV (giá trị đơn): SUM(`total_amount`) của đơn không huỷ. GMV KHÔNG phải doanh thu, không so trực tiếp với doanh thu.
 - Thời gian xác nhận TB: trung bình (`time_confirmed_ts` − `created_ts`), tính bằng phút, chỉ tính đơn có giờ xác nhận.
 
+## Kho NVL (schema `nvl`)
+- Định nghĩa tồn kho, hủy, tiêu hao thực tế, định mức, chênh lệch, điều chuyển, giá mua, giá vốn NVL: xem `nvl_context.md`. Không tự đặt công thức khác.
+- "Giá vốn" / "chi phí nguyên liệu": luôn là giá vốn NVL hệ thống tính trong `nvl` (bình quân gia quyền tháng, toàn chuỗi). KHÔNG dùng `dwh.fact_sale_items.cost_price` (chưa xác nhận ý nghĩa).
+- Chi phí NVL theo định mức của một kỳ: SUM(`nvl.fact_theoretical_usage.cost_amount`) với `status IN ('OK','RESALE_1_1')`. Luôn báo kèm độ phủ định mức (tỉ lệ dòng bán đã trừ được NVL); độ phủ thấp thì chi phí này thấp hơn thực tế.
+- Tỉ lệ chi phí NVL / doanh thu (food cost %): chưa chốt công thức với chủ doanh nghiệp. Doanh thu (`final_amount`) đã GỒM VAT còn giá vốn NVL thì không, nên nếu người dùng hỏi, nói rõ đang chia cho doanh thu gồm VAT và đây là số tham khảo.
+
 ## Mục tiêu (Target)
 - Chưa có nguồn dữ liệu mục tiêu trong hệ thống. Người dùng hỏi về mục tiêu thì nói rõ là chưa có số liệu mục tiêu.

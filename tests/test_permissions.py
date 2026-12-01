@@ -140,7 +140,7 @@ def test_scopes_do_not_widen_boss_or_manager(fake_grants):
 
 def test_boss_and_manager_have_every_configured_scope(fake_grants):
     for role in ("boss", "manager"):
-        assert run(scopes.user_scopes(role, "x")) == {"coffee"}      # cấu hình hiện tại: chỉ coffee
+        assert run(scopes.user_scopes(role, "x")) == {"coffee", "nvl"}  # cấu hình hiện tại: coffee + nvl
 
 
 def test_boss_and_manager_get_new_scopes_automatically(fake_grants, api_scopes_config):

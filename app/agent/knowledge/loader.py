@@ -1,7 +1,7 @@
 # app/agent/knowledge/loader.py
 # Nạp tri thức nghiệp vụ cho agent từ các file cùng thư mục:
-#   business_context.md  glossary.md  sql_examples.md  calendar.yaml
-# Hàm trả về chuỗi sẵn để ghép vào system prompt (đã bỏ phần "chưa rõ"/chưa điền).
+#   business_context.md  glossary.md  sql_examples.md  calendar.yaml  nvl_context.md (kho NVL)
+# Hàm trả về chuỗi sẵn để ghép vào system prompt (đã bỏ mục "## Chưa rõ ..." và dòng chưa điền).
 from __future__ import annotations
 
 import logging
@@ -19,7 +19,11 @@ log = logging.getLogger(__name__)
 KNOWLEDGE_DIR = Path(__file__).resolve().parent
 
 # Dòng chứa các dấu này là chỗ chủ doanh nghiệp chưa điền -> không gửi cho agent.
-_PLACEHOLDER_MARKERS = ("Chưa rõ", "[ĐIỀN")
+_PLACEHOLDER_MARKERS = ("[ĐIỀN",)
+# Mục có tiêu đề chứa "Chưa rõ" (vd "## Chưa rõ (...)") bị bỏ CẢ MỤC, tới tiêu đề cùng cấp kế tiếp.
+# Không lọc "Chưa rõ" theo từng dòng: chữ này còn là giá trị hiển thị hợp lệ (vd khu vực rỗng → "Chưa rõ").
+_UNCONFIRMED_HEADING = re.compile(r"^(#{1,6})\s.*Chưa rõ", re.I)
+_HEADING = re.compile(r"^(#{1,6})\s")
 # Phần "quy tắc" của sql_examples.md kết thúc ở mục ví dụ đầu tiên ("## 1. ...").
 _FIRST_EXAMPLE_HEADING = re.compile(r"^##\s*1[.\s]", re.M)
 # Khoá trong calendar.yaml đánh dấu sự kiện chưa chắc ngày (chấp nhận vài cách đặt tên).
@@ -31,7 +35,17 @@ def _read(name: str) -> str:
 
 
 def _drop_placeholders(text: str) -> str:
-    kept = [ln for ln in text.splitlines() if not any(m in ln for m in _PLACEHOLDER_MARKERS)]
+    kept: list[str] = []
+    skip_level = 0  # > 0: đang ở trong mục "Chưa rõ" có cấp tiêu đề này
+    for ln in text.splitlines():
+        h = _HEADING.match(ln)
+        if skip_level and h and len(h.group(1)) <= skip_level:
+            skip_level = 0
+        if not skip_level and (m := _UNCONFIRMED_HEADING.match(ln)):
+            skip_level = len(m.group(1))
+        if skip_level or any(mk in ln for mk in _PLACEHOLDER_MARKERS):
+            continue
+        kept.append(ln)
     return "\n".join(kept).strip()
 
 
@@ -43,6 +57,12 @@ def business_context() -> str:
 @lru_cache(maxsize=None)
 def glossary() -> str:
     return _drop_placeholders(_read("glossary.md"))
+
+
+@lru_cache(maxsize=None)
+def nvl_context() -> str:
+    """Tri thức kho NVL (schema nvl): bảng nào cho câu hỏi nào, quy tắc SQL, thuật ngữ."""
+    return _drop_placeholders(_read("nvl_context.md"))
 
 
 @lru_cache(maxsize=None)

@@ -12,6 +12,10 @@ Tool có sẵn (ưu tiên dùng trước khi tự viết SQL: dùng SQL cố đ�
 - get_date_range: đổi thêm một cụm thời gian ra ngày (khi câu hỏi có kỳ thứ hai ngoài kỳ trong bản tóm tắt).
 - get_sample_rows: xem vài dòng thật của một bảng để biết giá trị cột (ví dụ tên kênh) trước khi lọc; không dùng làm số liệu.
 - get_business_knowledge: đọc lại bối cảnh doanh nghiệp khi cần.
+- nvl_report: số liệu KHO NVL (schema nvl) bằng SQL viết sẵn. report = stock_on_hand (tồn kho tại ngày cuối kỳ),
+  waste (xuất hủy), usage_variance (dùng thực tế vs định mức theo kỳ kiểm kê), purchase_price_alerts (giá mua lệch
+  mạnh / giá 0, BẮT BUỘC truyền min_pct), transfer_pending (điều chuyển chưa nhận / lệch), bom_coverage (độ phủ
+  định mức), cost_by_store (chi phí NVL định mức theo cửa hàng). Câu hỏi kho khớp một mục này thì dùng tool trước.
 - Các tool trên nhận period_text: viết kỳ trong bản tóm tắt thành "từ DD/MM/YYYY đến DD/MM/YYYY" (vd "từ 02/11/2026 đến 08/11/2026").
   "Cùng kỳ năm ngoái/tháng trước" thì tự lùi đúng ngày rồi viết khoảng ngày cụ thể, không truyền nguyên cụm đó.
 - Câu hỏi các tool trên không trả lời được (theo cửa hàng, theo giờ, theo món cụ thể...) thì tự viết SELECT bằng run_select_query.
@@ -24,7 +28,10 @@ Quy trình:
 5. Khi đã đủ số liệu, KHÔNG gọi tool nữa mà viết tổng kết.
 
 Quy tắc SQL:
-- Chỉ đọc dữ liệu, không thay đổi. Bảng nằm trong schema dwh, luôn ghi dạng dwh.<bảng>; liệt kê cột cụ thể, không dùng SELECT *.
+- Chỉ đọc dữ liệu, không thay đổi. Bán hàng nằm trong schema dwh, kho NVL trong schema nvl; luôn ghi đủ schema
+  (dwh.<bảng>, nvl.<bảng>); liệt kê cột cụ thể, không dùng SELECT *. KHÔNG truy vấn schema nvl_raw (bị chặn).
+- Câu hỏi kho NVL: tuân thủ "Quy tắc BẮT BUỘC" trong tài liệu kho NVL (đơn vị, kỳ kiểm kê, điều chuyển nội bộ,
+  giá NULL = chưa có giá); luôn nêu ngày tồn / kỳ kiểm kê đã dùng trong tổng kết.
 - Cột DATE (tran_date): `tran_date >= DATE 'period_start' AND tran_date < DATE 'period_end' + 1`.
 - Cột timestamptz (created_ts, updated_ts, change_ts...): KHÔNG so sánh thẳng với ngày (sẽ lệch 7 tiếng). Đổi ngày sang giờ Việt Nam như quy tắc 6 trong ví dụ SQL.
 - Tuân thủ "Quy tắc bắt buộc khi viết SQL" và công thức trong bảng thuật ngữ (doanh thu từ dwh.fact_sales, is_deleted = FALSE, ngày theo tran_date, không cộng thêm đơn online/HUB, khoá -1).

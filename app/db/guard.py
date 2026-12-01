@@ -1,6 +1,7 @@
 # app/db/guard.py
-# Kiểm tra câu SQL trước khi chạy: chỉ cho đúng một câu SELECT, chặn lệnh ghi/DDL, hàm nguy hiểm
-# và bảng hệ thống. Bảng không ghi schema được gán schema mặc định (DB_SCHEMA) và schema đó được
+# Kiểm tra câu SQL trước khi chạy: chỉ cho đúng một câu SELECT, chặn lệnh ghi/DDL, hàm nguy hiểm,
+# bảng hệ thống và schema bị cấm tuyệt đối (BLOCKED_SCHEMAS: nvl_raw). Bảng không ghi schema được
+# gán schema mặc định (DB_SCHEMA) và schema đó được
 # ghi thẳng vào câu SQL sẽ chạy, để bảng được kiểm tra quyền và bảng thực sự được đọc luôn là một.
 # Đây chỉ là lớp bảo vệ phụ; lớp chính là role chỉ-đọc (sql/create_readonly_role.sql).
 #
@@ -53,6 +54,19 @@ _BLOCKED_FUNCTION_PARTS = ("to_xml",)  # query_to_xml, table_to_xml... chạy SQ
 
 _SYSTEM_SCHEMAS = {"pg_catalog", "information_schema"}
 
+# Schema CẤM TUYỆT ĐỐI với agent và báo cáo, bất kể role / allowlist.yaml / data_grants / DB_SCHEMA.
+# Viết cứng trong code (không đọc từ yaml hay .env) để cấu hình nhầm cũng không mở ra được.
+#   nvl_raw: dữ liệu thô Excel iPOS + nhật ký nạp (có giá vốn iPOS chưa làm sạch).
+BLOCKED_SCHEMAS = frozenset({"nvl_raw"})
+
+
+def is_blocked_schema(schema: Optional[str]) -> bool:
+    return (schema or "").strip().strip('"').lower() in BLOCKED_SCHEMAS
+
+
+def _blocked(schema: str) -> UnsafeSQLError:
+    return UnsafeSQLError(f"Không được truy cập schema '{schema.lower()}'")
+
 # Tham số tên của psycopg: %(start)s. Trước khi parse được thay bằng chuỗi giả '__p_start__',
 # sau khi chuẩn hoá thì đổi ngược lại.
 _PARAM_RE = re.compile(r"%\((\w+)\)s")
@@ -101,6 +115,8 @@ def _analyze(sql: str) -> tuple[exp.Expression, set[str]]:
     """Kiểm tra an toàn. Trả về (câu lệnh đã gán schema cho bảng thiếu schema, tập 'schema.table').
     Raise UnsafeSQLError nếu câu SQL không được phép."""
     default_schema = get_settings().db_schema
+    if is_blocked_schema(default_schema):
+        raise _blocked(default_schema)  # DB_SCHEMA đặt nhầm thành schema bị cấm
 
     try:
         statements = [s for s in sqlglot.parse(sql, read="postgres") if s is not None]
@@ -127,6 +143,15 @@ def _analyze(sql: str) -> tuple[exp.Expression, set[str]]:
         ):
             raise UnsafeSQLError(f"Không được dùng hàm '{name}'")
 
+    # Tên schema bị cấm xuất hiện ngoài FROM/JOIN: hàm gọi kèm schema (nvl_raw.f(...) → exp.Dot)
+    # hoặc cột ghi đủ schema.bảng.cột
+    for dot in stmt.find_all(exp.Dot):
+        if isinstance(dot.this, exp.Identifier) and is_blocked_schema(dot.this.name):
+            raise _blocked(dot.this.name)
+    for col in stmt.find_all(exp.Column):
+        if is_blocked_schema(col.args.get("db") and col.args["db"].name):
+            raise _blocked(col.args["db"].name)
+
     tables: set[str] = set()
     unqualified = []
     for t in list(stmt.find_all(exp.Table)):
@@ -140,6 +165,8 @@ def _analyze(sql: str) -> tuple[exp.Expression, set[str]]:
         schema = (t.db or default_schema).lower()
         if schema in _SYSTEM_SCHEMAS or schema.startswith("pg_") or name.startswith("pg_"):
             raise UnsafeSQLError("Không được truy vấn bảng hệ thống")
+        if is_blocked_schema(schema):
+            raise _blocked(schema)
         if not t.db:
             unqualified.append(t)
         tables.add(f"{schema}.{name}")

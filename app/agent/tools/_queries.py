@@ -34,9 +34,9 @@ class QueryFailed(Exception):
 # ----------------------------------------------------------------------------- chạy SQL
 
 @lru_cache(maxsize=32)
-def _prepare(file: str) -> CheckedQuery:
+def _prepare(file: str, allowed_params: frozenset = PARAM_NAMES) -> CheckedQuery:
     raw = (QUERY_DIR / file).read_text(encoding="utf-8-sig").strip().rstrip(";")
-    return check_template(raw, allowed_params=PARAM_NAMES)
+    return check_template(raw, allowed_params=allowed_params)
 
 
 def _clean(v: Any) -> Any:
@@ -49,19 +49,29 @@ async def run_query_file(file: str, period: Period, *, role: Optional[str], user
     Raise PermissionDenied nếu người hỏi không được xem bảng mà file dùng (để tool báo rõ).
     Raise QueryFailed với các lỗi còn lại.
     """
+    params = {"start": period.start, "end": period.end, "end_exclusive": period.end_exclusive}
+    rows, _ = await run_template_file(file, params, PARAM_NAMES, role=role, user_id=user_id)
+    return rows
+
+
+async def run_template_file(
+    file: str, params: dict[str, Any], allowed_params: frozenset, *,
+    role: Optional[str], user_id: Optional[str], max_rows: int = MAX_FETCH_ROWS,
+) -> tuple[list[dict], bool]:
+    """Như run_query_file nhưng tự truyền bộ tham số (vd file nvl_*.sql dùng from_date/to_date/as_of).
+    Trả (các dòng, có bị cắt ở max_rows không). Lỗi giống run_query_file."""
     try:
-        checked = _prepare(file)
+        checked = _prepare(file, frozenset(allowed_params))
     except Exception as e:  # file thiếu / SQL không qua guard
         logger.warning("không nạp được %s: %s", file, e)
         raise QueryFailed(f"không nạp được truy vấn {file}") from e
 
     await ensure_access_user(role, user_id, checked.tables)
 
-    params = {"start": period.start, "end": period.end, "end_exclusive": period.end_exclusive}
     try:
         async with get_pool().connection() as conn:
             cur = await conn.execute(checked.sql, params)
-            rows = await cur.fetchmany(MAX_FETCH_ROWS)
+            rows = await cur.fetchmany(max_rows + 1)
             columns = [c.name for c in cur.description]
     except psycopg.errors.QueryCanceled as e:
         raise QueryFailed(f"{file} chạy quá lâu nên bị huỷ") from e
@@ -69,11 +79,12 @@ async def run_query_file(file: str, period: Period, *, role: Optional[str], user
         logger.warning("%s lỗi: %s", file, e)
         raise QueryFailed(f"{file} lỗi khi chạy: {(str(e).splitlines() or [''])[0]}") from e
 
+    truncated = len(rows) > max_rows
     out = []
-    for r in rows:
+    for r in rows[:max_rows]:
         values = list(r.values()) if isinstance(r, dict) else list(r)
         out.append({c: _clean(v) for c, v in zip(columns, values)})
-    return out
+    return out, truncated
 
 
 # ----------------------------------------------------------------------------- KPI một kỳ

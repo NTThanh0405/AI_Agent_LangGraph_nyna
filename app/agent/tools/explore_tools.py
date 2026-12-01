@@ -70,16 +70,19 @@ async def _fetch_columns(conn, schema: str, table: str) -> list[tuple[str, str, 
 
 @tool
 async def list_tables(config: RunnableConfig) -> str:
-    """Liệt kê các bảng/view mà người dùng hiện tại được phép xem, dạng schema.table."""
+    """Liệt kê các bảng/view mà người dùng hiện tại được phép xem (dwh: bán hàng, nvl: kho NVL), dạng schema.table."""
     user_id, role = _caller(config)
-    schema = get_settings().db_schema
+    # Lấy mọi schema không phải hệ thống rồi lọc theo quyền: chỉ còn schema người hỏi được xem
+    # (dwh, nvl...); nvl_raw và bảng bị chặn luôn bị filter_tables_user loại bỏ.
     query = (
         "SELECT table_schema, table_name FROM information_schema.tables "
-        "WHERE table_schema = %s AND table_type IN ('BASE TABLE', 'VIEW') ORDER BY 1, 2"
+        "WHERE table_schema NOT IN ('pg_catalog', 'information_schema') "
+        "AND table_schema NOT LIKE 'pg\\_%' "  # không truyền tham số nên % viết một lần
+        "AND table_type IN ('BASE TABLE', 'VIEW') ORDER BY 1, 2"
     )
     try:
         async with get_pool().connection() as conn:
-            rows = await (await conn.execute(query, (schema,))).fetchall()
+            rows = await (await conn.execute(query)).fetchall()
     except psycopg.Error as e:
         logger.warning("list_tables lỗi: %s", e)
         return "Không đọc được danh sách bảng từ database."

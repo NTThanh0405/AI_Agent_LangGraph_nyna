@@ -14,7 +14,9 @@
 #          /capquyen <telegram_id> <khối> [số giờ]   /thuhoi <telegram_id> <khối|all>   /quyen <telegram_id>
 #   Có khối nào mới xem được dữ liệu khối đó (vd cấp misa mới xem được dữ liệu kế toán từ API MISA).
 #
-# HIỆN TẠI chỉ có khối coffee (dữ liệu iPOS trong database). House, MISA, Base chưa có dữ liệu/API:
+# HIỆN TẠI có 2 khối trong database: coffee (bán hàng iPOS, schema dwh) và nvl (kho nguyên vật liệu,
+# schema nvl). Schema nvl_raw (Excel thô) bị chặn cứng trong code (guard.BLOCKED_SCHEMAS), không cấp được.
+# House, MISA, Base chưa có dữ liệu/API:
 # mẫu để sẵn ở cuối file (đang là chú thích). Khi có API thì bỏ dấu # ở khối + connector tương ứng,
 # sửa path/params theo tài liệu API thật, đặt URL + token trong .env, rồi restart agent.
 # Khi chưa có khối API nào, agent không được gắn tool gọi API (không tốn token).
@@ -25,15 +27,15 @@ scopes:
     source: postgres
     tables: ["dwh.*"]
 
+  nvl:
+    title: "Kho nguyên vật liệu (NVL)"
+    source: postgres
+    tables: ["nvl.*"]
+
   # house:
   #   title: "Nyna House"
   #   source: api
   #   connector: house
-  #
-  # misa:
-  #   title: "Kế toán MISA"
-  #   source: api
-  #   connector: misa
   #
   # base:
   #   title: "Base"
@@ -72,18 +74,6 @@ connectors: {}
 #         method: GET
 #         path: "/api/reports/revenue-by-day"      # MẪU - sửa theo API thật
 #         params: {from: "{start}", to: "{end}"}
-#
-#   misa:
-#     base_url_env: MISA_API_BASE_URL
-#     auth: {type: header, header: Authorization, value_env: MISA_API_TOKEN, prefix: "Bearer "}
-#     timeout_seconds: 30
-#     max_days: 366
-#     endpoints:
-#       revenue_summary:
-#         description: "Tổng hợp doanh thu kế toán (đã ghi sổ trên MISA) trong khoảng ngày"
-#         method: POST
-#         path: "/api/report/revenue-summary"      # MẪU - sửa theo API thật của MISA
-#         params: {from_date: "{start}", to_date: "{end}"}
 #
 #   base:
 #     base_url_env: BASE_API_BASE_URL

@@ -2,13 +2,15 @@ from app.agent.tools.analysis_tools import analyze_trend, compare_periods, expla
 from app.agent.tools.context_tools import get_business_knowledge, get_business_targets, get_period_events
 from app.agent.tools.dashboard_tools import create_dashboard, list_dashboard_presets
 from app.agent.tools.explore_tools import describe_table, get_sample_rows, list_tables
+from app.agent.tools.nvl_tools import nvl_report
 from app.agent.tools.period_tools import get_date_range
 from app.agent.tools.snapshot_tools import business_snapshot
 from app.agent.tools.sql_tools import run_select_query
 
 # Tool phân tích dùng SQL viết sẵn trong app/agent/queries/ (cùng định nghĩa với báo cáo sáng) và tool tri thức.
 # Tool đọc database đều kiểm tra quyền của người hỏi (ensure_access_user); tool tri thức không chạm database.
-ANALYSIS_TOOLS = [business_snapshot, compare_periods, analyze_trend, explain_change]
+# nvl_report: số liệu kho NVL (schema nvl) từ app/agent/queries/nvl_*.sql.
+ANALYSIS_TOOLS = [business_snapshot, compare_periods, analyze_trend, explain_change, nvl_report]
 CONTEXT_TOOLS = [get_date_range, get_period_events, get_business_targets, get_business_knowledge]
 
 ALL_TOOLS = [

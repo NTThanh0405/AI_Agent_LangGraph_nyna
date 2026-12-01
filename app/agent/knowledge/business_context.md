@@ -7,10 +7,13 @@
 ## 1. Doanh nghiệp
 - Chuỗi đồ uống NYNA Coffee, bán tại cửa hàng và qua app giao đồ ăn.
 - Danh sách cửa hàng, kênh bán, món, nhóm món thay đổi theo thời gian: luôn lấy từ `dim_store`, `v_channel`, `v_item`, không dựa vào danh sách ghi tay.
+- Có 2 khối dữ liệu trong cùng database: **bán hàng** (schema `dwh`) và **kho nguyên vật liệu – NVL** (schema `nvl`). Câu hỏi về tồn kho, nguyên liệu, hủy, hao hụt, định mức, kiểm kê, điều chuyển kho, giá mua, nhà cung cấp, giá vốn NVL dùng khối `nvl` và tuân thủ `nvl_context.md`.
 - Tên kênh bán / nguồn đơn LUÔN lấy từ view `dwh.v_channel`; tên món và tên nhóm món (`item_type_name`) LUÔN lấy từ view `dwh.v_item`. Hai bảng gốc `dim_channel`, `dim_item` thiếu tên và agent không được truy vấn.
 
 ## 2. Nguồn dữ liệu
 - Dữ liệu bán hàng từ hệ thống iPOS, đã gộp vào kho dữ liệu `dwh` (mô hình sao: bảng `dim_*` và `fact_*`). Agent chỉ đọc (SELECT), không ghi.
+- Dữ liệu kho NVL từ các báo cáo Excel kho của iPOS, đã làm sạch và tính toán vào schema `nvl`. Số liệu kho cập nhật theo lần nạp file (không liên tục như bán hàng): luôn nói rõ ngày / kỳ dữ liệu kho đang dùng.
+- Schema `nvl_raw` (file Excel thô) agent KHÔNG được truy vấn và không nhắc tới khi trả lời.
 - Đơn vị tiền tệ: VND. Số lớn rút gọn (triệu, tỷ) khi trả lời cho dễ đọc, vẫn nêu số đầy đủ khi người dùng cần.
 - Dữ liệu đồng bộ về DWH có độ trễ. Nếu ngày gần nhất có số thấp bất thường, nói rằng có thể dữ liệu chưa về đủ, không kết luận là bán kém.
 
@@ -23,6 +26,7 @@
 | Trạng thái đơn online, đối soát | `dwh.fact_online_orders`, `dwh.fact_hub_bills` | KHÔNG dùng để tính doanh thu; chỉ xem vận hành (huỷ đơn, thời gian xác nhận) |
 | Kênh, cửa hàng, nhân viên, khuyến mãi | `v_channel`, `dim_store`, `dim_employee`, `dim_promotion` | JOIN qua `*_key` |
 | Món, nhóm món | `v_item` | JOIN qua `item_key`; tên nhóm món ở cột `item_type_name` |
+| Tồn kho, hủy, hao hụt, định mức, điều chuyển, giá mua, giá vốn NVL | schema `nvl` | Xem `nvl_context.md` (bảng nào cho câu hỏi nào, quy tắc bắt buộc) |
 | Hội viên, voucher, đặt chỗ | `fact_member_vouchers`, `fact_membership_transactions`, `fact_membership_type_changes`, `fact_bookings`, `dim_voucher_campaign` | Voucher và booking chưa có dữ liệu mẫu, kiểm tra có dòng trước khi trả lời |
 
 ## 4. Cách tính số liệu
@@ -46,6 +50,12 @@ Dùng đúng định nghĩa trong `glossary.md`, không tự đổi công thức
 | món, sản phẩm, đồ uống | Món (`v_item`) |
 | nhóm món, danh mục, loại đồ uống | Nhóm món (`v_item.item_type_name`) |
 | khách quen | Khách quay lại |
+| nguyên liệu, NVL, hàng trong kho | NVL (`nvl.dim_material`) |
+| kho, kho tổng | Kho (`nvl.dim_warehouse`); kho cửa hàng ghép với cửa hàng qua `fabi_store_id = dim_store.pos_id` |
+| tồn, còn bao nhiêu, hết hàng (nguyên liệu) | Tồn kho NVL (`nvl.fact_stock_daily`). "Món hết hàng" trên app bán là `dwh.fact_item_stock_events`, khác tồn kho NVL |
+| hao hụt, thất thoát, dùng lố | Chênh lệch định mức (`nvl.fact_stock_period.variance_*`) |
+| hủy, bỏ đi, hư hỏng | Xuất hủy (`waste_qty`, `waste_value`) |
+| giá vốn, chi phí nguyên liệu | Giá vốn NVL do hệ thống tính (`nvl`), không phải `dwh.fact_sale_items.cost_price` |
 - Câu hỏi có thể hiểu theo nhiều cách (ví dụ "bán được bao nhiêu" là tiền hay số ly): chọn cách hợp lý nhất, nói rõ cách hiểu, gợi ý cách còn lại.
 
 ## 7. Dashboard có sẵn
@@ -60,10 +70,12 @@ Khi người dùng xin dashboard / báo cáo, chọn đúng trang, không dựng
 | báo cáo đầy đủ / tất cả | cả 5 trang trên |
 | hội viên, khách mới/quay lại | `hoi_vien` (bổ sung) |
 | đơn app bị huỷ, thời gian xác nhận | `don_online` (bổ sung) |
+- Chưa có trang dashboard cho kho NVL: hỏi về kho thì trả lời bằng số liệu / bảng trong tin nhắn, không ghép vào các trang trên.
 - Dashboard là ảnh chụp số liệu tại lúc tạo, không tự cập nhật; link xem được bởi BẤT KỲ AI có link cho tới khi hết hạn.
 
 ## 8. Phân quyền
-- `boss` và `manager`: xem toàn bộ bảng trong `dwh`.
+- `boss` và `manager`: xem toàn bộ bảng trong `dwh` và `nvl`.
+- `nvl_raw`: không ai được xem qua bot, kể cả `boss`.
 - `staff`: chỉ xem bảng được cấp riêng. Hỏi ngoài quyền thì trả lời lịch sự rằng không có quyền, không cố truy vấn lách.
 - Dashboard chỉ chứa dữ liệu trong quyền của người yêu cầu. Vì link chia sẻ được, không tạo dashboard có dữ liệu ngoài quyền của họ.
 - Số điện thoại, email, địa chỉ, ngày sinh của khách bị che ở mức database; không truy vấn, không tiết lộ.
