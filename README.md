@@ -224,13 +224,24 @@ Số liệu kho cập nhật theo lần nạp file, không liên tục như bán
   | `stock_on_hand` | `nvl_stock_on_hand.sql` | Tồn kho tại ngày gần nhất ≤ ngày cuối kỳ của từng kho; `warehouse_code` (tuỳ chọn) lọc một kho |
   | `waste` | `nvl_waste.sql` | Xuất hủy theo kho × NVL |
   | `usage_variance` | `nvl_usage_variance.sql` | Tiêu hao thực tế so với định mức theo kỳ kiểm kê (dương = dùng lố) |
-  | `purchase_price_alerts` | `nvl_purchase_price_alerts.sql` | Giá mua lệch so với lần trước từ `min_pct` (**bắt buộc truyền**) hoặc giá 0 |
+  | `purchase_price_alerts` | `nvl_purchase_price_alerts.sql` | Giá mua lệch (tăng hoặc giảm) so với lần mua trước từ ngưỡng % trở lên, hoặc giá 0. Ngưỡng xem bên dưới |
   | `transfer_pending` | `nvl_transfer_pending.sql` | Phiếu điều chuyển chưa nhận / lệch số lượng |
   | `bom_coverage` | `nvl_bom_coverage.sql` | Độ phủ định mức: tỉ lệ dòng bán đã trừ được NVL |
   | `cost_by_store` | `nvl_cost_by_store.sql` | Chi phí NVL định mức theo cửa hàng (để so với doanh thu) |
 
   Tham số trong các file này: `from_date`, `to_date`, `as_of`, `warehouse_code`, `min_pct` (khác bộ `start`/`end`
   của báo cáo sáng). Tối đa 200 dòng mỗi lần, bị cắt thì tool báo rõ.
+- **Ngưỡng lệch giá mua** (`purchase_price_alerts`) đặt trong `config/thresholds.yaml`, ghi số phần trăm
+  (cột `pct_vs_prev` lưu dạng phần trăm, 20 = 20%):
+
+  ```yaml
+  nvl:
+    purchase_price_change_pct: 20   # đổi thành 25 hay 15 là có hiệu lực ngay, không cần restart
+  ```
+
+  Người hỏi nói ngưỡng khác ("giá mua lệch trên 30% tuần này") thì dùng ngưỡng đó cho riêng câu hỏi, file không đổi.
+  Để `null` hoặc ghi sai (0, số âm, chữ) thì coi như chưa đặt: tool yêu cầu truyền ngưỡng, không tự đoán.
+  Câu trả lời luôn nêu ngưỡng đã dùng và lấy từ đâu.
 - Câu hỏi không khớp mục nào thì coder tự viết `SELECT` trên `nvl.*` (ví dụ 20–22 trong `sql_examples.md`).
 - "Giá vốn" luôn là giá vốn hệ thống tính trong `nvl` (bình quân gia quyền tháng), không dùng `dwh.fact_sale_items.cost_price`.
 - Chưa có trang dashboard cho kho NVL: trả lời bằng số liệu trong tin nhắn.
@@ -571,7 +582,7 @@ CLOUDFLARED_IMAGE_TAG=latest         # nên ghim phiên bản đang chạy ổn
 | `config/reports.yaml` | Mẫu báo cáo sáng trong git (`managers: {}`) | — |
 | `config/reports.local.yaml` | Báo cáo sáng thật: ai nhận (Telegram ID), mục nào, mấy giờ (không commit) | Tự nạp trong 1 phút (tạo lần đầu: restart) |
 | `config/targets.yaml` | Mục tiêu kinh doanh theo tháng, dùng cho báo cáo sáng và chat (đang để `null`) | Tự nạp |
-| `config/thresholds.yaml` | Ngưỡng gắn cờ biến động (đang để `null`) | Tự nạp |
+| `config/thresholds.yaml` | Ngưỡng gắn cờ biến động (đang để `null`); ngưỡng lệch giá mua kho NVL (`nvl.purchase_price_change_pct`, đang 20) | Tự nạp |
 | `config/users_seed.yaml` | Người dùng đầu tiên (không commit) | Chỉ nạp khi bảng `users` trống |
 | `app/agent/queries/*.sql` | SQL báo cáo sáng, tool phân tích và `nvl_report` (`nvl_*.sql`) | Restart |
 | `app/agent/knowledge/*`, `app/agent/prompts/*` | Tri thức và prompt | Restart |
@@ -671,10 +682,8 @@ Còn dở hoặc chưa nối:
 - [ ] `app/agent/tools/api_tools.py` (gọi API khối house/misa/base) chưa có; `tests/test_api_tools.py` và một test
       trong `test_graph_flow.py` đang lỗi vì thiếu file này.
 - [ ] 7 file `nvl_*.sql` mới kiểm qua `guard`, **chưa chạy trên DB thật**.
-- [ ] Đơn vị cột `nvl.fact_purchase_line.pct_vs_prev` (20 hay 0,2) chưa xác nhận nên `min_pct` của
-      `purchase_price_alerts` không có mặc định.
 - [ ] Chưa có trang dashboard cho kho NVL; tỉ lệ chi phí NVL / doanh thu (food cost %) chưa chốt công thức.
-- [ ] `targets.yaml`, `thresholds.yaml` còn để trống (chủ doanh nghiệp điền mục tiêu tháng).
+- [ ] `targets.yaml` và các ngưỡng cờ của `thresholds.yaml` còn để trống (chủ doanh nghiệp điền mục tiêu tháng).
 - [ ] `DELIVERY_MODE=file` (gửi file HTML qua Telegram) chưa được nối; dùng `link`.
 - [ ] `Dockerfile` chưa có trong repo.
 - [ ] Các giả định dữ liệu cần chủ doanh nghiệp xác nhận: mục "Chưa rõ" cuối `app/agent/knowledge/business_context.md`.
