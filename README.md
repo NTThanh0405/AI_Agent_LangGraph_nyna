@@ -1,10 +1,11 @@
 # Nyna AI Agent — trợ lý phân tích dữ liệu kinh doanh trên Telegram
 
-Bot Telegram trả lời câu hỏi kinh doanh của chuỗi Nyna bằng số liệu thật trong kho dữ liệu iPOS,
+Bot Telegram trả lời câu hỏi kinh doanh của chuỗi Nyna bằng số liệu thật trong kho dữ liệu iPOS
+(bán hàng, schema `dwh`) và kho nguyên vật liệu (NVL, schema `nvl`),
 xây bằng **LangGraph + Claude + PostgreSQL**, chạy 24/7 trên Windows Server (hoặc Docker).
 
 Người dùng nhắn tự nhiên, ví dụ *"doanh thu tuần này so với tuần trước?"*, *"món nào bán chậm tháng 10?"*,
-*"cho tôi dashboard tổng quan"*. Bot hiểu câu hỏi, tự viết và chạy câu `SELECT` (chỉ đọc), rồi trả lời
+*"sữa đặc còn bao nhiêu ở các quán?"*, *"cho tôi dashboard tổng quan"*. Bot hiểu câu hỏi, tự viết và chạy câu `SELECT` (chỉ đọc), rồi trả lời
 kèm số liệu hoặc gửi link dashboard. Mỗi sáng bot tự gửi **báo cáo sáng** cho các boss và manager đã đăng ký.
 
 > - Không dùng n8n: bot nhận tin trực tiếp từ Telegram bằng long polling, không cần mở port hay webhook.
@@ -18,15 +19,16 @@ kèm số liệu hoặc gửi link dashboard. Mỗi sáng bot tự gửi **báo 
 2. [Kiến trúc](#kiến-trúc)
 3. [Lệnh Telegram](#lệnh-telegram)
 4. [Phân quyền](#phân-quyền)
-5. [Dashboard](#dashboard)
-6. [Báo cáo sáng](#báo-cáo-sáng)
-7. [Tri thức nghiệp vụ và prompt](#tri-thức-nghiệp-vụ-và-prompt)
-8. [Cài đặt](#cài-đặt)
-9. [Biến môi trường](#biến-môi-trường)
-10. [Vận hành](#vận-hành)
-11. [Kiểm thử và đánh giá](#kiểm-thử-và-đánh-giá)
-12. [Xử lý sự cố](#xử-lý-sự-cố)
-13. [Trạng thái và việc còn dở](#trạng-thái-và-việc-còn-dở)
+5. [Kho NVL](#kho-nvl)
+6. [Dashboard](#dashboard)
+7. [Báo cáo sáng](#báo-cáo-sáng)
+8. [Tri thức nghiệp vụ và prompt](#tri-thức-nghiệp-vụ-và-prompt)
+9. [Cài đặt](#cài-đặt)
+10. [Biến môi trường](#biến-môi-trường)
+11. [Vận hành](#vận-hành)
+12. [Kiểm thử và đánh giá](#kiểm-thử-và-đánh-giá)
+13. [Xử lý sự cố](#xử-lý-sự-cố)
+14. [Trạng thái và việc còn dở](#trạng-thái-và-việc-còn-dở)
 
 ---
 
@@ -42,6 +44,9 @@ kèm số liệu hoặc gửi link dashboard. Mỗi sáng bot tự gửi **báo 
   heatmap, bảng chéo, tải CSV; sáng/tối theo máy người xem.
 - **Báo cáo sáng** cho boss và manager: SQL viết sẵn, không qua LLM; đúng giờ, không gửi trùng, gửi bù khi restart;
   so với mục tiêu tháng khai báo trong `config/targets.yaml`; gõ `/reply` để hỏi tiếp trong ngữ cảnh báo cáo.
+- **Kho NVL**: tồn kho, xuất hủy, hao hụt so với định mức, giá mua lệch, điều chuyển treo, độ phủ định mức,
+  chi phí NVL theo cửa hàng, qua tool `nvl_report` (SQL viết sẵn) hoặc SELECT tự viết trên schema `nvl`.
+  Schema dữ liệu thô `nvl_raw` bị chặn cứng với mọi người.
 - **Phân quyền 3 tầng**: role (`boss`, `manager`, `staff`), cấp quản trị (`owner`, `admin`, thường) và
   **khối dữ liệu** cấp riêng cho nhân viên (có hạn dùng).
 - **An toàn**: chỉ `SELECT` (guard bằng sqlglot), kết nối PostgreSQL chỉ-đọc, che cột cá nhân của khách,
@@ -69,7 +74,8 @@ Telegram (boss / manager / staff)
 │                        └─► END                (đường tắt "báo cáo hôm nay")      │
 │      │                                                                          │
 │      ▼  guard.py (chỉ SELECT) + permissions.py (role + khối dữ liệu)             │
-│ PostgreSQL kinh doanh, schema dwh (role agent_readonly, chỉ đọc)                │
+│ PostgreSQL kinh doanh, schema dwh + nvl (role agent_readonly, chỉ đọc)          │
+│   nvl_raw: bị chặn ở guard.py, permissions.py và REVOKE trên role               │
 │ PostgreSQL agent_app, schema agent_state                                        │
 │   users · chat_sessions · checkpoint · scope_grants · audit_log · report_state  │
 │                                                                                 │
@@ -88,7 +94,7 @@ Telegram (boss / manager / staff)
 |---|---|---|---|
 | 1 | `supervisor` | Điều phối bằng luật, **không gọi LLM**. Câu chào hỏi đi thẳng tới `chat`; "báo cáo hôm nay" dựng ngay báo cáo như bản 7h sáng | — |
 | 2 | `analyst` | Đổi câu hỏi thành `AnalysisBrief` (intent, chỉ số, chiều, bộ lọc, cụm thời gian). Cụm thời gian được `periods.py` đổi ra ngày | Haiku |
-| 3 | `coder` | Lấy số liệu: ưu tiên tool phân tích dùng SQL viết sẵn (`business_snapshot`, `compare_periods`, `analyze_trend`, `explain_change`), không đủ thì tự viết `SELECT` | Sonnet |
+| 3 | `coder` | Lấy số liệu: ưu tiên tool phân tích dùng SQL viết sẵn (`business_snapshot`, `compare_periods`, `analyze_trend`, `explain_change`; kho NVL: `nvl_report`), không đủ thì tự viết `SELECT` | Sonnet |
 | 4 | `designer` | Chỉ chạy khi cần biểu đồ/dashboard: gọi `create_dashboard`, trả link | Haiku |
 | 5 | `chat` | Soạn câu trả lời cuối bằng tiếng Việt từ dữ liệu đã thu thập (prompt `supervisor.md`) | Sonnet |
 
@@ -113,12 +119,13 @@ Reviewer lỗi hoặc quá giờ thì không chặn câu trả lời.
 | Agent | Tool | Ghi chú |
 |---|---|---|
 | coder | `business_snapshot`, `compare_periods`, `analyze_trend`, `explain_change` | Dùng SQL trong `app/agent/queries/` nên số liệu khớp báo cáo sáng |
+| coder | `nvl_report` | Kho NVL bằng các file `app/agent/queries/nvl_*.sql` (xem [Kho NVL](#kho-nvl)) |
 | coder | `get_period_events`, `get_business_targets`, `get_date_range`, `get_business_knowledge` | Tri thức: sự kiện trong kỳ, mục tiêu, đổi cụm thời gian, tài liệu nghiệp vụ |
-| coder | `list_tables`, `describe_table`, `get_sample_rows`, `run_select_query` | Tự viết `SELECT` khi tool trên không trả lời được |
+| coder | `list_tables`, `describe_table`, `get_sample_rows`, `run_select_query` | Tự viết `SELECT` khi tool trên không trả lời được; `list_tables` liệt kê cả `dwh` và `nvl` (lọc theo quyền) |
 | designer | `create_dashboard`, `list_dashboard_presets`, `list_tables`, `describe_table` | Dựng dashboard |
 
 Tool đọc database đều kiểm tra quyền của người hỏi. Mỗi lượt, system prompt ghi rõ vai trò và các khối dữ liệu
-người hỏi được xem ("Khối dữ liệu được xem: coffee (Nyna Coffee (iPOS))."). Cụm "cùng kỳ năm ngoái/tháng trước"
+người hỏi được xem ("Khối dữ liệu được xem: coffee (Nyna Coffee (iPOS)), nvl (Kho nguyên vật liệu (NVL))."). Cụm "cùng kỳ năm ngoái/tháng trước"
 không được tự đoán: tool báo lỗi để agent truyền khoảng ngày cụ thể.
 
 ### Nguyên tắc thiết kế
@@ -161,7 +168,7 @@ Không có trong repo (nằm trong `.gitignore`, phải tự tạo): `.env`, `co
 
 | Lệnh | Tác dụng |
 |---|---|
-| `/capquyen <id> <khối> [số giờ]` | Cấp quyền xem một khối (`coffee`...), bỏ trống số giờ là không giới hạn |
+| `/capquyen <id> <khối> [số giờ]` | Cấp quyền xem một khối (`coffee`, `nvl`), bỏ trống số giờ là không giới hạn |
 | `/thuhoi <id> <khối\|all>` | Thu hồi quyền |
 | `/quyen <id>` | Xem nhân viên đang được xem những khối nào |
 
@@ -187,8 +194,9 @@ Thread báo cáo sáng không tính vào hạn mức và giữ 3 ngày. Tin gử
 
 | Tầng | Cách hoạt động | Nơi khai báo |
 |---|---|---|
-| Role | `boss`, `manager`: xem mọi bảng trong `dwh`. `staff`: mặc định không xem gì | `ROLE_TABLES` trong `app/agent/permissions.py`, `role_scopes` trong `config/scopes.yaml` |
-| Khối dữ liệu | Dữ liệu chia theo khối. Hiện chỉ có `coffee` (iPOS, `dwh.*`); `house`, `misa`, `base` (qua API) để sẵn mẫu | `config/scopes.yaml` |
+| Role | `boss`, `manager`: xem mọi bảng trong `dwh` và `nvl`. `staff`: mặc định không xem gì | `ROLE_TABLES` trong `app/agent/permissions.py`, `role_scopes` trong `config/scopes.yaml` |
+| Khối dữ liệu | Dữ liệu chia theo khối. Hiện có `coffee` (bán hàng iPOS, `dwh.*`) và `nvl` (kho nguyên vật liệu, `nvl.*`); `house`, `base` (qua API) để sẵn mẫu | `config/scopes.yaml` |
+| Schema cấm | `nvl_raw` (Excel iPOS thô) bị chặn với **mọi** role, mọi khối cấp riêng, kể cả khi `DB_SCHEMA` đặt nhầm. Viết cứng trong code, không mở được bằng cấu hình | `BLOCKED_SCHEMAS` trong `app/db/guard.py` |
 | Cấp riêng cho staff | Boss/manager cấp khối bằng `/capquyen`, có thể đặt hạn; hiệu lực ngay | bảng `agent_state.scope_grants` |
 | Cấp quản trị | `owner` đúng 1 người; `admin` tối đa 5 người; còn lại là thường | cột `admin_level` trong `agent_state.users` |
 
@@ -196,6 +204,36 @@ Thread báo cáo sáng không tính vào hạn mức và giữ 3 ngày. Tin gử
 - PostgreSQL chỉ có **một** role chỉ-đọc dùng chung (`agent_readonly`); phân quyền theo role do code đảm nhiệm.
   Số điện thoại, email, địa chỉ, ngày sinh của khách phải được **che ở mức database** (role không có quyền đọc các cột này).
 - Dashboard gửi bằng link, **ai có link đều xem được** cho tới khi hết hạn.
+- Bảng gốc `dwh.dim_channel`, `dwh.dim_item` bị chặn với mọi role (dùng view `dwh.v_channel`, `dwh.v_item`).
+
+---
+
+## Kho NVL
+
+Dữ liệu kho nguyên vật liệu nạp từ báo cáo Excel kho của iPOS, đã làm sạch vào schema `nvl`, **cùng database**
+với `dwh` nên JOIN chéo được (kho cửa hàng ghép với cửa hàng qua `nvl.dim_warehouse.fabi_store_id = dwh.dim_store.pos_id`).
+Số liệu kho cập nhật theo lần nạp file, không liên tục như bán hàng: câu trả lời luôn nêu ngày tồn / kỳ kiểm kê.
+
+- **Ai xem được:** boss, manager (khối `nvl`); staff phải được cấp `/capquyen <id> nvl`.
+- **Tri thức:** `app/agent/knowledge/nvl_context.md` (bảng nào cho câu hỏi nào, 10 quy tắc bắt buộc: đơn vị, kỳ kiểm kê,
+  điều chuyển nội bộ, giá NULL = chưa có giá...) được nạp vào system prompt của coder.
+- **Tool `nvl_report`** (`app/agent/tools/nvl_tools.py`): chạy SQL viết sẵn, kỳ do `periods.py` tính, qua `guard` và kiểm tra quyền.
+
+  | `report` | File SQL | Nội dung |
+  |---|---|---|
+  | `stock_on_hand` | `nvl_stock_on_hand.sql` | Tồn kho tại ngày gần nhất ≤ ngày cuối kỳ của từng kho; `warehouse_code` (tuỳ chọn) lọc một kho |
+  | `waste` | `nvl_waste.sql` | Xuất hủy theo kho × NVL |
+  | `usage_variance` | `nvl_usage_variance.sql` | Tiêu hao thực tế so với định mức theo kỳ kiểm kê (dương = dùng lố) |
+  | `purchase_price_alerts` | `nvl_purchase_price_alerts.sql` | Giá mua lệch so với lần trước từ `min_pct` (**bắt buộc truyền**) hoặc giá 0 |
+  | `transfer_pending` | `nvl_transfer_pending.sql` | Phiếu điều chuyển chưa nhận / lệch số lượng |
+  | `bom_coverage` | `nvl_bom_coverage.sql` | Độ phủ định mức: tỉ lệ dòng bán đã trừ được NVL |
+  | `cost_by_store` | `nvl_cost_by_store.sql` | Chi phí NVL định mức theo cửa hàng (để so với doanh thu) |
+
+  Tham số trong các file này: `from_date`, `to_date`, `as_of`, `warehouse_code`, `min_pct` (khác bộ `start`/`end`
+  của báo cáo sáng). Tối đa 200 dòng mỗi lần, bị cắt thì tool báo rõ.
+- Câu hỏi không khớp mục nào thì coder tự viết `SELECT` trên `nvl.*` (ví dụ 20–22 trong `sql_examples.md`).
+- "Giá vốn" luôn là giá vốn hệ thống tính trong `nvl` (bình quân gia quyền tháng), không dùng `dwh.fact_sale_items.cost_price`.
+- Chưa có trang dashboard cho kho NVL: trả lời bằng số liệu trong tin nhắn.
 
 ---
 
@@ -330,15 +368,17 @@ Prompt nằm ở `app/agent/prompts/`, tri thức ở `app/agent/knowledge/`. T�
 | Agent | Prompt | Tài liệu được nạp |
 |---|---|---|
 | analyst | `analyst.md` | `business_context.md`, `glossary.md` |
-| coder | `coder.md` | `glossary.md`, `sql_examples.md` |
+| coder | `coder.md` | `glossary.md`, `sql_examples.md`, `nvl_context.md` |
 | designer | `designer.md` | `glossary.md`, phần "Quy tắc bắt buộc" của `sql_examples.md` |
 | chat (trả lời cuối) | `supervisor.md` | `business_context.md`, `glossary.md`, sự kiện trong kỳ (`calendar.yaml`) |
 | nhận xét báo cáo | `report_commentary.md` | nội dung báo cáo |
 
 - `glossary.md`: định nghĩa chỉ số (doanh thu = `final_amount` đã gồm VAT, khoá `-1`, kỳ trước...). Bot, `queries/`
   và dashboard phải cùng định nghĩa; đổi công thức thì đổi cả ba nơi.
-- `business_context.md`: phần cuối "Chưa rõ" **không** được nạp cho agent (dùng để chủ doanh nghiệp xác nhận dần).
-- `sql_examples.md`: mọi ví dụ phải qua `guard` và đúng quyền manager (`tests/test_knowledge.py` kiểm tra).
+- `business_context.md`: mục cuối `## Chưa rõ` **không** được nạp cho agent (bỏ cả mục; chữ "Chưa rõ" trong dòng
+  bình thường vẫn giữ). Dòng chứa `[ĐIỀN` cũng bị bỏ.
+- `nvl_context.md`: tri thức kho NVL (xem [Kho NVL](#kho-nvl)).
+- `sql_examples.md`: mọi ví dụ (cả ví dụ `nvl`) phải qua `guard` và đúng quyền manager (`tests/test_knowledge.py` kiểm tra).
 - `calendar.yaml`: ngày lễ, khuyến mãi, sự kiện để agent đọc biến động.
 
 ---
@@ -348,7 +388,8 @@ Prompt nằm ở `app/agent/prompts/`, tri thức ở `app/agent/knowledge/`. T�
 ### Yêu cầu chung
 
 - PostgreSQL có **2 database**:
-  - database kinh doanh (mặc định `NynaGroup`), schema `dwh`, role chỉ-đọc `agent_readonly` (`SELECT` trên `dwh`, che cột cá nhân khách);
+  - database kinh doanh (mặc định `NynaGroup`), schema `dwh` và `nvl`, role chỉ-đọc `agent_readonly` (`SELECT` trên `dwh`
+    và `nvl`, che cột cá nhân khách, **REVOKE** toàn bộ quyền trên `nvl_raw`);
   - database `agent_app`, schema `agent_state`, role có quyền tạo bảng (ví dụ `agent_checkpoint`). App tự tạo các bảng
     `users`, `chat_sessions`, checkpoint, `scope_grants`, `audit_log`, `report_state` khi khởi động.
 - Telegram Bot Token ([@BotFather](https://t.me/BotFather)), Anthropic API key.
@@ -532,7 +573,7 @@ CLOUDFLARED_IMAGE_TAG=latest         # nên ghim phiên bản đang chạy ổn
 | `config/targets.yaml` | Mục tiêu kinh doanh theo tháng, dùng cho báo cáo sáng và chat (đang để `null`) | Tự nạp |
 | `config/thresholds.yaml` | Ngưỡng gắn cờ biến động (đang để `null`) | Tự nạp |
 | `config/users_seed.yaml` | Người dùng đầu tiên (không commit) | Chỉ nạp khi bảng `users` trống |
-| `app/agent/queries/*.sql` | SQL báo cáo sáng | Restart |
+| `app/agent/queries/*.sql` | SQL báo cáo sáng, tool phân tích và `nvl_report` (`nvl_*.sql`) | Restart |
 | `app/agent/knowledge/*`, `app/agent/prompts/*` | Tri thức và prompt | Restart |
 
 ---
@@ -557,13 +598,18 @@ WinSW/Docker khởi động lại.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest   # test nạp app.config cần ANTHROPIC_API_KEY, TELEGRAM_BOT_TOKEN, DB_PASSWORD (giá trị giả cũng được)
+pytest --ignore=tests/test_api_tools.py
+# test nạp app.config cần ANTHROPIC_API_KEY, TELEGRAM_BOT_TOKEN, DB_PASSWORD (giá trị giả cũng được)
 ```
+
+Phải kèm `--ignore=tests/test_api_tools.py`: file này import `api_tools.py` chưa có, chạy `pytest` trơn sẽ dừng ngay
+ở bước nạp test.
 
 | Test | Kiểm tra |
 |---|---|
 | `test_guard.py` | SQL tấn công, schema mặc định, chỉ cho SELECT |
 | `test_permissions.py`, `test_scopes.py` | Quyền theo role và khối dữ liệu |
+| `test_nvl_access.py` | Chặn `nvl_raw` (guard + quyền), quyền khối `nvl`, `list_tables`, tool `nvl_report`, coder nhận `nvl_context.md` |
 | `test_boss_manager_commands.py` | Lệnh quản trị, `/capquyen`, `/thuhoi`, `/quyen` |
 | `test_periods.py` | "Tuần này/tháng này" ở các ngày biên |
 | `test_graph_flow.py` | Đường đi trong graph (LLM giả) |
@@ -595,7 +641,9 @@ Chấm đúng/sai so với số liệu từ `queries/`, đúng đường đi tro
 | Bot không phản hồi | Sai `TELEGRAM_BOT_TOKEN`, hoặc Telegram ID chưa có trong `users` (nhắn `/myid`, nhờ admin `/adduser`) |
 | Telegram báo 409 khi polling | Có tiến trình khác dùng cùng token (chạy 2 bản agent, hoặc còn bản Docker cũ) |
 | psycopg lỗi về event loop trên Windows | Đang chạy thẳng `uvicorn`; phải chạy `python run_windows.py agent` |
-| "Không có quyền truy cập..." | Bảng ngoài `dwh`, hoặc staff chưa được `/capquyen <id> coffee` |
+| "Không có quyền truy cập..." | Bảng ngoài `dwh`/`nvl`, hoặc staff chưa được `/capquyen <id> coffee` (bán hàng) / `/capquyen <id> nvl` (kho) |
+| "Không được truy cập schema 'nvl_raw'" | Đúng thiết kế: `nvl_raw` bị chặn với mọi người, dùng bảng đã làm sạch trong `nvl` |
+| Bot từ chối câu hỏi kho NVL dù là boss/manager | Chưa restart agent sau khi cập nhật `config/scopes.yaml` (khối `nvl`) |
 | Truy vấn bị huỷ vì quá lâu | Thu hẹp kỳ; hoặc tăng `DB_STATEMENT_TIMEOUT_MS` có cân nhắc. Nên có index trên `fact_sales(tran_date)` |
 | Log báo `managers.xx: khoá phải là Telegram ID dạng số` | Khoá manager phải là số. Đừng che ID trong `reports.yaml`; ghi ID thật vào `config/reports.local.yaml` (không commit) |
 | Báo cáo sáng không gửi / thiếu mục | Người nhận chưa có trong `reports.local.yaml`, không có role `boss`/`manager`, hoặc chưa `/start` bot; quá `max_delay_minutes`; mục `target_vs_actual` báo "chưa đặt mục tiêu" nếu `targets.yaml` còn trống. Xem `/api/v1/health/reports` |
@@ -612,7 +660,8 @@ Chấm đúng/sai so với số liệu từ `queries/`, đúng đường đi tro
 
 - [x] Bot Telegram: polling, allowlist trong DB, phiên chat, lệnh quản trị, rate limit, audit
 - [x] Graph v2: supervisor (luật) + analyst + coder + designer + chat, cấu hình model từng agent
-- [x] Phân quyền role + khối dữ liệu (`coffee`), cấp quyền cho staff bằng lệnh
+- [x] Phân quyền role + khối dữ liệu (`coffee`, `nvl`), cấp quyền cho staff bằng lệnh; chặn cứng `nvl_raw`
+- [x] Kho NVL: tri thức `nvl_context.md` cho coder, tool `nvl_report` (7 file SQL), `list_tables` thấy schema `nvl`
 - [x] Báo cáo sáng cho boss và manager + `/reply`, đường tắt "báo cáo hôm nay"; so với mục tiêu từ `targets.yaml`
 - [x] Dashboard: template + 7 preset, gửi link qua Cloudflare Tunnel; chạy 24/7 bằng Windows Service
 - [x] Tri thức nghiệp vụ và prompt nạp vào từng agent; bộ eval chất lượng
@@ -621,6 +670,10 @@ Còn dở hoặc chưa nối:
 
 - [ ] `app/agent/tools/api_tools.py` (gọi API khối house/misa/base) chưa có; `tests/test_api_tools.py` và một test
       trong `test_graph_flow.py` đang lỗi vì thiếu file này.
+- [ ] 7 file `nvl_*.sql` mới kiểm qua `guard`, **chưa chạy trên DB thật**.
+- [ ] Đơn vị cột `nvl.fact_purchase_line.pct_vs_prev` (20 hay 0,2) chưa xác nhận nên `min_pct` của
+      `purchase_price_alerts` không có mặc định.
+- [ ] Chưa có trang dashboard cho kho NVL; tỉ lệ chi phí NVL / doanh thu (food cost %) chưa chốt công thức.
 - [ ] `targets.yaml`, `thresholds.yaml` còn để trống (chủ doanh nghiệp điền mục tiêu tháng).
 - [ ] `DELIVERY_MODE=file` (gửi file HTML qua Telegram) chưa được nối; dùng `link`.
 - [ ] `Dockerfile` chưa có trong repo.
