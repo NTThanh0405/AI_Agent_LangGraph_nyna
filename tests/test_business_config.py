@@ -153,7 +153,32 @@ def test_load_missing_empty_broken_and_reload(tmp_path):
 
 
 def test_shipped_config_files_parse_and_are_empty_of_numbers():
-    """Hai file mẫu trong repo phải nạp được và chưa chứa số nào (chủ doanh nghiệp tự điền)."""
+    """Hai file mẫu trong repo phải nạp được; mục tiêu và ngưỡng cờ của business_snapshot chưa có số nào
+    (chủ doanh nghiệp tự điền). Riêng ngưỡng lệch giá mua kho NVL đã đặt sẵn 20%."""
     bc._cache.clear()
     assert not bc.load_targets(bc.Path("config/targets.yaml")).has_any()
-    assert not bc.load_thresholds(bc.Path("config/thresholds.yaml")).has_any()
+    th = bc.load_thresholds(bc.Path("config/thresholds.yaml"))
+    assert not th.has_any()
+    assert th.purchase_price_change_pct == 20
+
+
+def test_nvl_purchase_price_threshold():
+    assert thresholds("nvl: {purchase_price_change_pct: 25}").purchase_price_change_pct == 25
+    assert thresholds("nvl: {purchase_price_change_pct: 12.5}").purchase_price_change_pct == 12.5
+    for text in ("", "nvl: {}", "nvl: {purchase_price_change_pct: null}",
+                 "nvl: {purchase_price_change_pct: 0}", "nvl: {purchase_price_change_pct: -5}",
+                 "nvl: {purchase_price_change_pct: abc}", "nvl: {purchase_price_change_pct: true}"):
+        assert thresholds(text).purchase_price_change_pct is None, text
+    # chỉ đặt ngưỡng NVL thì business_snapshot vẫn coi là "chưa đặt ngưỡng cờ"
+    assert not thresholds("nvl: {purchase_price_change_pct: 20}").has_any()
+
+
+def test_nvl_threshold_reloads_without_restart(tmp_path):
+    bc._cache.clear()
+    p = tmp_path / "thresholds.yaml"
+    p.write_text("nvl: {purchase_price_change_pct: 20}", encoding="utf-8")
+    os.utime(p, (1_000_000, 1_000_000))
+    assert bc.load_thresholds(p).purchase_price_change_pct == 20
+    p.write_text("nvl: {purchase_price_change_pct: 15}", encoding="utf-8")   # tuần sau hạ xuống 15%
+    os.utime(p, (2_000_000, 2_000_000))
+    assert bc.load_thresholds(p).purchase_price_change_pct == 15

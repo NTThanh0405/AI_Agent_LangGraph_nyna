@@ -220,14 +220,55 @@ def test_nvl_report_reports_truncation_and_permission(monkeypatch):
     assert out.startswith("Không có quyền")
 
 
-def test_nvl_report_requires_min_pct_and_valid_period(monkeypatch):
+def _price_alerts(monkeypatch, config_pct, **args):
+    """Chạy purchase_price_alerts với ngưỡng cấu hình `config_pct`; trả (chữ kết quả, min_pct đã truyền vào SQL)."""
+    from app.agent.business_config import Thresholds
+
+    seen = {}
+
+    async def fake_run(file, params, allowed, *, role, user_id, max_rows):
+        seen.update(params)
+        return [{"material_name": "Sữa đặc", "pct_vs_prev": 35.0}], False
+
+    monkeypatch.setattr(N, "run_template_file", fake_run)
+    monkeypatch.setattr(N, "load_thresholds", lambda: Thresholds(purchase_price_change_pct=config_pct))
+    out = run(N.nvl_report.ainvoke({"report": "purchase_price_alerts", "period_text": "tháng 10/2026", **args},
+                                   {"configurable": {"user_id": "1", "user_role": "boss"}}))
+    return out, seen.get("min_pct")
+
+
+def test_price_alerts_use_configured_threshold(monkeypatch):
+    out, used = _price_alerts(monkeypatch, 20.0)
+    assert used == 20.0
+    assert "từ 20% trở lên (theo config/thresholds.yaml)" in out and "Sữa đặc" in out
+    out, used = _price_alerts(monkeypatch, 25.0)          # đổi ngưỡng trong file -> lượt sau dùng ngay
+    assert used == 25.0 and "từ 25% trở lên" in out
+
+
+def test_price_alerts_question_overrides_threshold(monkeypatch):
+    out, used = _price_alerts(monkeypatch, 20.0, min_pct=30)
+    assert used == 30 and "từ 30% trở lên (theo câu hỏi)" in out
+
+
+def test_price_alerts_without_threshold_asks_for_min_pct(monkeypatch):
+    out, used = _price_alerts(monkeypatch, None)
+    assert used is None and "Chưa đặt ngưỡng" in out and "min_pct" in out
+    out, used = _price_alerts(monkeypatch, 20.0, min_pct=0)
+    assert used is None and "lớn hơn 0" in out
+
+
+def test_real_thresholds_file_sets_price_threshold():
+    from app.agent.business_config import load_thresholds
+
+    assert load_thresholds().purchase_price_change_pct == 20
+
+
+def test_nvl_report_rejects_bad_period(monkeypatch):
     async def never(*a, **k):
         raise AssertionError("không được chạy SQL")
 
     monkeypatch.setattr(N, "run_template_file", never)
     cfg = {"configurable": {"user_id": "1", "user_role": "boss"}}
-    out = run(N.nvl_report.ainvoke({"report": "purchase_price_alerts", "period_text": "tháng 10/2026"}, cfg))
-    assert "min_pct" in out
     out = run(N.nvl_report.ainvoke({"report": "waste", "period_text": "blah blah"}, cfg))
     assert out.startswith("Không xác định được khoảng thời gian")
 

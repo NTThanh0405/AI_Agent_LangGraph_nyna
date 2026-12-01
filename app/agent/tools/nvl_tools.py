@@ -10,6 +10,7 @@ from typing import Literal, Optional
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from app.agent.business_config import load_thresholds
 from app.agent.periods import Period, PeriodError, resolve_period
 from app.agent.permissions import PermissionDenied
 from app.agent.tools._queries import QueryFailed, partial_note, run_template_file
@@ -30,7 +31,7 @@ REPORTS: dict[str, tuple[str, str]] = {
     "usage_variance": ("nvl_usage_variance.sql",
                        "Tiêu hao thực tế so với định mức theo KỲ KIỂM KÊ kết thúc trong kỳ (variance dương = dùng lố)"),
     "purchase_price_alerts": ("nvl_purchase_price_alerts.sql",
-                              "Lần mua có giá lệch so với lần mua trước từ min_pct trở lên, hoặc giá = 0"),
+                              "Lần mua có giá lệch so với lần mua trước từ ngưỡng % trở lên, hoặc giá = 0"),
     "transfer_pending": ("nvl_transfer_pending.sql",
                          "Phiếu điều chuyển (theo ngày xuất) chưa nhận hoặc lệch số lượng"),
     "bom_coverage": ("nvl_bom_coverage.sql", "Độ phủ định mức: tỉ lệ dòng bán đã trừ được NVL, theo kho"),
@@ -83,8 +84,9 @@ async def nvl_report(
       - stock_on_hand: tồn kho tại ngày gần nhất <= ngày cuối kỳ của từng kho; warehouse_code (tuỳ chọn) lọc một kho.
       - waste: xuất hủy trong kỳ theo kho × NVL.
       - usage_variance: dùng thực tế vs định mức theo kỳ kiểm kê kết thúc trong kỳ.
-      - purchase_price_alerts: giá mua lệch mạnh so với lần trước hoặc giá 0. BẮT BUỘC truyền min_pct, cùng đơn vị
-        với cột nvl.fact_purchase_line.pct_vs_prev (chưa chắc đơn vị thì xem get_sample_rows bảng đó trước).
+      - purchase_price_alerts: giá mua lệch mạnh so với lần trước (tăng hoặc giảm) hoặc giá 0. min_pct là số
+        phần trăm (20 = 20%). Để trống thì dùng ngưỡng chủ doanh nghiệp đặt trong config/thresholds.yaml; chỉ
+        truyền min_pct khi người hỏi nói ngưỡng khác ("lệch trên 30%" -> 30).
       - transfer_pending: phiếu điều chuyển chưa nhận / lệch số lượng (theo ngày xuất).
       - bom_coverage: độ phủ định mức theo kho.
       - cost_by_store: chi phí NVL định mức theo cửa hàng.
@@ -94,9 +96,18 @@ async def nvl_report(
     user_id, role = _caller(config)
     if report not in REPORTS:
         return f"report không hợp lệ: {report!r}. Có: {', '.join(REPORTS)}."
-    if report == "purchase_price_alerts" and min_pct is None:
-        return ("purchase_price_alerts cần min_pct (ngưỡng lệch giá, cùng đơn vị với cột pct_vs_prev). "
-                "Gọi lại tool và truyền min_pct.")
+    pct_source = ""
+    if report == "purchase_price_alerts":
+        if min_pct is None:
+            min_pct = load_thresholds().purchase_price_change_pct   # đọc lại file mỗi lần đổi, không cần restart
+            pct_source = "theo config/thresholds.yaml"
+            if min_pct is None:
+                return ("Chưa đặt ngưỡng lệch giá mua (nvl.purchase_price_change_pct trong config/thresholds.yaml). "
+                        "Gọi lại tool và truyền min_pct (số phần trăm, vd 20), hoặc hỏi người dùng muốn ngưỡng bao nhiêu.")
+        else:
+            if min_pct <= 0:
+                return "min_pct phải là số phần trăm lớn hơn 0 (vd 20 = lệch từ 20%)."
+            pct_source = "theo câu hỏi"
     try:
         p = resolve_period(period_text)
     except PeriodError as e:
@@ -121,6 +132,6 @@ async def nvl_report(
     if report != "stock_on_hand" and (n := partial_note(p)):
         lines.append(n)
     if report == "purchase_price_alerts":
-        lines.append(f"Ngưỡng min_pct = {min_pct}.")
+        lines.append(f"Ngưỡng: giá lệch so với lần mua trước từ {min_pct:g}% trở lên ({pct_source}), hoặc giá = 0.")
     lines.append(format_rows(rows, truncated))
     return "\n".join(lines)

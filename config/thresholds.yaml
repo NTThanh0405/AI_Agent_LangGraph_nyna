@@ -34,3 +34,9 @@ achievement_vs_target:    # chỉ dùng khi targets.yaml đã có mục tiêu c�
 guards:
   min_base: {}            # ví dụ {revenue: 1000000}: kỳ trước nhỏ hơn mức này thì không gắn cờ (tránh % nhiễu)
   skip_partial_periods: false   # true = kỳ chưa đủ ngày (gồm hôm nay) thì không gắn cờ
+
+nvl:                      # kho nguyên vật liệu (tool nvl_report)
+  # Giá mua lệch so với lần mua trước (tăng hoặc giảm) từ X% trở lên thì báo, ghi số phần trăm (20 = 20%).
+  # Đổi số này là có hiệu lực ngay, không cần restart. null = chưa đặt (coder phải tự truyền ngưỡng).
+  # Người hỏi nói ngưỡng khác trong câu ("lệch trên 30%") thì dùng ngưỡng đó cho riêng câu hỏi.
+  purchase_price_change_pct: 20

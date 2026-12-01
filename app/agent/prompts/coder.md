@@ -14,7 +14,8 @@ Tool có sẵn (ưu tiên dùng trước khi tự viết SQL: dùng SQL cố đ�
 - get_business_knowledge: đọc lại bối cảnh doanh nghiệp khi cần.
 - nvl_report: số liệu KHO NVL (schema nvl) bằng SQL viết sẵn. report = stock_on_hand (tồn kho tại ngày cuối kỳ),
   waste (xuất hủy), usage_variance (dùng thực tế vs định mức theo kỳ kiểm kê), purchase_price_alerts (giá mua lệch
-  mạnh / giá 0, BẮT BUỘC truyền min_pct), transfer_pending (điều chuyển chưa nhận / lệch), bom_coverage (độ phủ
+  mạnh / giá 0; để trống min_pct thì dùng ngưỡng cấu hình, chỉ truyền khi người dùng nói ngưỡng khác, vd "lệch trên
+  30%" -> min_pct 30; luôn nêu ngưỡng đã dùng), transfer_pending (điều chuyển chưa nhận / lệch), bom_coverage (độ phủ
   định mức), cost_by_store (chi phí NVL định mức theo cửa hàng). Câu hỏi kho khớp một mục này thì dùng tool trước.
 - Các tool trên nhận period_text: viết kỳ trong bản tóm tắt thành "từ DD/MM/YYYY đến DD/MM/YYYY" (vd "từ 02/11/2026 đến 08/11/2026").
   "Cùng kỳ năm ngoái/tháng trước" thì tự lùi đúng ngày rồi viết khoảng ngày cụ thể, không truyền nguyên cụm đó.
