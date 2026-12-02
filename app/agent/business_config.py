@@ -16,7 +16,8 @@
 #   change_vs_previous: {revenue: {warn_pct: 10, critical_pct: 20, direction: down}}
 #   achievement_vs_target: {revenue: {warn_below_pct: 90, critical_below_pct: 70}}
 #   guards: {min_base: {revenue: 1000000}, skip_partial_periods: false}
-#   nvl: {purchase_price_change_pct: 20}   # ngưỡng mặc định của nvl_report purchase_price_alerts (số > 0)
+#   nvl: {purchase_price_change_pct: 20,   # ngưỡng mặc định của nvl_report purchase_price_alerts (số > 0)
+#         usage_variance_allowed_pct: 3}   # hao hụt NVL cho phép so với định mức, % số lượng (số > 0)
 # Ngưỡng % viết là số DƯƠNG (độ lớn); hướng do `direction` quyết định (down | up | both).
 # Nếu ai đó viết số âm (vd. -10) thì lấy giá trị tuyệt đối.
 
@@ -211,6 +212,8 @@ class Thresholds:
     # Kho NVL: giá mua lệch so với lần mua trước từ X% trở lên thì nvl_report báo (None = chưa đặt).
     # Không tính vào has_any(): has_any chỉ nói về cờ của business_snapshot.
     purchase_price_change_pct: Optional[float] = None
+    # Kho NVL: hao hụt cho phép = dùng thực tế vượt định mức tối đa X% (theo số lượng từng NVL, chỉ chiều dùng lố).
+    usage_variance_allowed_pct: Optional[float] = None
 
     def has_any(self) -> bool:
         return any(r.is_set() for r in self.change.values()) or any(
@@ -288,17 +291,23 @@ def parse_thresholds(data: Any) -> Thresholds:
         skip_partial = False
 
     nvl = _as_dict(root.get("nvl"), "nvl")
-    price_pct = _non_negative(nvl.get("purchase_price_change_pct"), "nvl.purchase_price_change_pct")
-    if price_pct == 0:
-        log.warning("thresholds.yaml: nvl.purchase_price_change_pct phải > 0 (0 = báo mọi lần mua), bỏ qua")
-        price_pct = None
     return Thresholds(
         change=change,
         achievement=achievement,
         min_base=_metric_map(guards.get("min_base"), "guards.min_base"),
         skip_partial_periods=skip_partial,
-        purchase_price_change_pct=price_pct,
+        purchase_price_change_pct=_positive_pct(nvl, "purchase_price_change_pct"),
+        usage_variance_allowed_pct=_positive_pct(nvl, "usage_variance_allowed_pct"),
     )
+
+
+def _positive_pct(section: dict, key: str) -> Optional[float]:
+    """Ngưỡng % trong mục nvl: phải > 0; null/0/âm/chữ = chưa đặt (có log)."""
+    value = _non_negative(section.get(key), f"nvl.{key}")
+    if value == 0:
+        log.warning("thresholds.yaml: nvl.%s phải > 0, bỏ qua", key)
+        return None
+    return value
 
 
 # ============================================================================= NẠP FILE (có cache theo mtime)

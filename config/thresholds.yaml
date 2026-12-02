@@ -40,3 +40,7 @@ nvl:                      # kho nguyên vật liệu (tool nvl_report)
   # Đổi số này là có hiệu lực ngay, không cần restart. null = chưa đặt (coder phải tự truyền ngưỡng).
   # Người hỏi nói ngưỡng khác trong câu ("lệch trên 30%") thì dùng ngưỡng đó cho riêng câu hỏi.
   purchase_price_change_pct: 20
+  # Hao hụt NVL cho phép: tiêu hao thực tế vượt định mức tối đa X% (theo số lượng của từng NVL, trong mỗi kỳ
+  # kiểm kê). Chỉ tính chiều DÙNG LỐ; dùng ít hơn định mức không bị coi là vượt. Quá X% thì nvl_report đánh dấu
+  # "VƯỢT mức cho phép". Đổi là có hiệu lực ngay; null = chưa đặt (vẫn xem số liệu nhưng không đánh dấu).
+  usage_variance_allowed_pct: 3

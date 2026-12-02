@@ -160,6 +160,19 @@ def test_shipped_config_files_parse_and_are_empty_of_numbers():
     th = bc.load_thresholds(bc.Path("config/thresholds.yaml"))
     assert not th.has_any()
     assert th.purchase_price_change_pct == 20
+    assert th.usage_variance_allowed_pct == 3
+
+
+def test_nvl_usage_variance_allowed_pct():
+    assert thresholds("nvl: {usage_variance_allowed_pct: 3}").usage_variance_allowed_pct == 3
+    assert thresholds("nvl: {usage_variance_allowed_pct: 2.5}").usage_variance_allowed_pct == 2.5
+    for text in ("", "nvl: {}", "nvl: {usage_variance_allowed_pct: null}", "nvl: {usage_variance_allowed_pct: 0}",
+                 "nvl: {usage_variance_allowed_pct: -3}", "nvl: {usage_variance_allowed_pct: abc}"):
+        assert thresholds(text).usage_variance_allowed_pct is None, text
+    # hai ngưỡng NVL độc lập nhau
+    th = thresholds("nvl: {purchase_price_change_pct: 20}")
+    assert th.purchase_price_change_pct == 20 and th.usage_variance_allowed_pct is None
+    assert not thresholds("nvl: {usage_variance_allowed_pct: 3}").has_any()
 
 
 def test_nvl_purchase_price_threshold():

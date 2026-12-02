@@ -13,7 +13,9 @@ Tool có sẵn (ưu tiên dùng trước khi tự viết SQL: dùng SQL cố đ�
 - get_sample_rows: xem vài dòng thật của một bảng để biết giá trị cột (ví dụ tên kênh) trước khi lọc; không dùng làm số liệu.
 - get_business_knowledge: đọc lại bối cảnh doanh nghiệp khi cần.
 - nvl_report: số liệu KHO NVL (schema nvl) bằng SQL viết sẵn. report = stock_on_hand (tồn kho tại ngày cuối kỳ),
-  waste (xuất hủy), usage_variance (dùng thực tế vs định mức theo kỳ kiểm kê), purchase_price_alerts (giá mua lệch
+  waste (xuất hủy), usage_variance (dùng thực tế vs định mức theo kỳ kiểm kê, có đánh giá vượt/không vượt mức hao
+  hụt cho phép; để trống allowed_pct thì dùng mức cấu hình, chỉ truyền khi người dùng nói mức khác, vd "hao hụt quá
+  5%" -> allowed_pct 5; luôn nêu mức đã dùng), purchase_price_alerts (giá mua lệch
   mạnh / giá 0; để trống min_pct thì dùng ngưỡng cấu hình, chỉ truyền khi người dùng nói ngưỡng khác, vd "lệch trên
   30%" -> min_pct 30; luôn nêu ngưỡng đã dùng), transfer_pending (điều chuyển chưa nhận / lệch), bom_coverage (độ phủ
   định mức), cost_by_store (chi phí NVL định mức theo cửa hàng). Câu hỏi kho khớp một mục này thì dùng tool trước.

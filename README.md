@@ -223,7 +223,7 @@ Số liệu kho cập nhật theo lần nạp file, không liên tục như bán
   |---|---|---|
   | `stock_on_hand` | `nvl_stock_on_hand.sql` | Tồn kho tại ngày gần nhất ≤ ngày cuối kỳ của từng kho; `warehouse_code` (tuỳ chọn) lọc một kho |
   | `waste` | `nvl_waste.sql` | Xuất hủy theo kho × NVL |
-  | `usage_variance` | `nvl_usage_variance.sql` | Tiêu hao thực tế so với định mức theo kỳ kiểm kê (dương = dùng lố) |
+  | `usage_variance` | `nvl_usage_variance.sql` | Tiêu hao thực tế so với định mức theo kỳ kiểm kê (dương = dùng lố), đánh dấu NVL vượt mức hao hụt cho phép |
   | `purchase_price_alerts` | `nvl_purchase_price_alerts.sql` | Giá mua lệch (tăng hoặc giảm) so với lần mua trước từ ngưỡng % trở lên, hoặc giá 0. Ngưỡng xem bên dưới |
   | `transfer_pending` | `nvl_transfer_pending.sql` | Phiếu điều chuyển chưa nhận / lệch số lượng |
   | `bom_coverage` | `nvl_bom_coverage.sql` | Độ phủ định mức: tỉ lệ dòng bán đã trừ được NVL |
@@ -231,16 +231,24 @@ Số liệu kho cập nhật theo lần nạp file, không liên tục như bán
 
   Tham số trong các file này: `from_date`, `to_date`, `as_of`, `warehouse_code`, `min_pct` (khác bộ `start`/`end`
   của báo cáo sáng). Tối đa 200 dòng mỗi lần, bị cắt thì tool báo rõ.
-- **Ngưỡng lệch giá mua** (`purchase_price_alerts`) đặt trong `config/thresholds.yaml`, ghi số phần trăm
-  (cột `pct_vs_prev` lưu dạng phần trăm, 20 = 20%):
+- **Ngưỡng kho NVL** đặt trong `config/thresholds.yaml`, mục `nvl`, ghi số phần trăm. Sửa số là có hiệu lực ngay,
+  không cần restart:
 
   ```yaml
   nvl:
-    purchase_price_change_pct: 20   # đổi thành 25 hay 15 là có hiệu lực ngay, không cần restart
+    purchase_price_change_pct: 20   # giá mua lệch so với lần trước từ 20% trở lên thì báo (purchase_price_alerts)
+    usage_variance_allowed_pct: 3   # hao hụt cho phép: dùng lố tối đa 3% so với định mức (usage_variance)
   ```
 
-  Người hỏi nói ngưỡng khác ("giá mua lệch trên 30% tuần này") thì dùng ngưỡng đó cho riêng câu hỏi, file không đổi.
-  Để `null` hoặc ghi sai (0, số âm, chữ) thì coi như chưa đặt: tool yêu cầu truyền ngưỡng, không tự đoán.
+  - **Lệch giá mua:** cột `pct_vs_prev` lưu dạng phần trăm (20 = 20%). Để `null` hoặc ghi sai (0, số âm, chữ) thì coi
+    như chưa đặt: tool yêu cầu truyền ngưỡng, không tự đoán.
+  - **Hao hụt cho phép:** tính theo % số lượng của từng NVL trong mỗi kỳ kiểm kê, `100 × (thực tế − định mức) / định mức`,
+    **chỉ chiều dùng lố**. Mỗi dòng (kho × NVL) được ghi `VƯỢT mức cho phép`, `trong mức cho phép` (gồm cả dùng ít
+    hơn định mức) hoặc `không đánh giá được` (định mức = 0); dòng vượt lên đầu, kèm dòng tóm tắt số dòng vượt.
+    Mức này cũng được đưa vào prompt của coder để SELECT tự viết (vd hao hụt theo kho) so cùng một mức.
+    Chưa đặt thì vẫn xem số liệu nhưng không kết luận vượt / thất thoát.
+  - Người hỏi nói mức khác trong câu ("giá mua lệch trên 30%", "NVL nào hao hụt quá 5%") thì dùng mức đó cho riêng câu
+    hỏi, file không đổi.
   Câu trả lời luôn nêu ngưỡng đã dùng và lấy từ đâu.
 - Câu hỏi không khớp mục nào thì coder tự viết `SELECT` trên `nvl.*` (ví dụ 20–22 trong `sql_examples.md`).
 - "Giá vốn" luôn là giá vốn hệ thống tính trong `nvl` (bình quân gia quyền tháng), không dùng `dwh.fact_sale_items.cost_price`.
@@ -582,7 +590,7 @@ CLOUDFLARED_IMAGE_TAG=latest         # nên ghim phiên bản đang chạy ổn
 | `config/reports.yaml` | Mẫu báo cáo sáng trong git (`managers: {}`) | — |
 | `config/reports.local.yaml` | Báo cáo sáng thật: ai nhận (Telegram ID), mục nào, mấy giờ (không commit) | Tự nạp trong 1 phút (tạo lần đầu: restart) |
 | `config/targets.yaml` | Mục tiêu kinh doanh theo tháng, dùng cho báo cáo sáng và chat (đang để `null`) | Tự nạp |
-| `config/thresholds.yaml` | Ngưỡng gắn cờ biến động (đang để `null`); ngưỡng lệch giá mua kho NVL (`nvl.purchase_price_change_pct`, đang 20) | Tự nạp |
+| `config/thresholds.yaml` | Ngưỡng gắn cờ biến động (đang để `null`); ngưỡng kho NVL: lệch giá mua (`nvl.purchase_price_change_pct`, đang 20), hao hụt cho phép (`nvl.usage_variance_allowed_pct`, đang 3) | Tự nạp |
 | `config/users_seed.yaml` | Người dùng đầu tiên (không commit) | Chỉ nạp khi bảng `users` trống |
 | `app/agent/queries/*.sql` | SQL báo cáo sáng, tool phân tích và `nvl_report` (`nvl_*.sql`) | Restart |
 | `app/agent/knowledge/*`, `app/agent/prompts/*` | Tri thức và prompt | Restart |
