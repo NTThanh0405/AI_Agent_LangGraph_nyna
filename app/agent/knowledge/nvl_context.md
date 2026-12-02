@@ -35,6 +35,10 @@ nhắc tên bảng thô, không đề xuất người dùng xem nó. Ai hỏi "g
 3. **Chênh lệch.** `variance_qty = actual_usage_qty − std_usage_qty`; **dương = dùng NHIỀU hơn định mức**
    (thất thoát / định lượng tay nặng); âm = dùng ít hơn (có thể công thức khai thừa hoặc bán sót).
    `count_adjust_qty`: dư (+) / hụt (−) khi kiểm kê.
+   **Mức hao hụt cho phép** do chủ doanh nghiệp đặt (xem dòng "Mức hao hụt NVL cho phép" trong phần đổi theo lượt):
+   tính theo % số lượng của từng NVL, `100 × variance_qty / std_usage_qty`, chỉ chiều DÙNG LỐ. Chỉ gọi là "vượt
+   mức cho phép / thất thoát" khi lệch dương lớn hơn mức đó; lệch dương trong mức là hao hụt bình thường; lệch âm
+   không phải vượt. `std_usage_qty = 0` thì không đánh giá được. Chưa đặt mức thì chỉ nêu số, không kết luận.
 4. **Giá vốn.** Mọi `unit_cost`, `*_value`, `cost_amount` là giá vốn **hệ thống tự tính**
    (`cost_method = 'SYSTEM_WAVG'`, bình quân gia quyền tháng, toàn chuỗi). Giá trị NULL = chưa có giá
    (`fact_valuation.cost_source = 'NO_PRICE'`) → nói rõ "chưa có giá", không coi là 0.

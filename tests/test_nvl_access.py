@@ -261,6 +261,70 @@ def test_real_thresholds_file_sets_price_threshold():
     from app.agent.business_config import load_thresholds
 
     assert load_thresholds().purchase_price_change_pct == 20
+    assert load_thresholds().usage_variance_allowed_pct == 3
+
+
+def test_mark_usage_variance_only_overuse_counts():
+    rows = [
+        {"material_name": "Sữa", "variance_pct": 2.5},    # trong mức
+        {"material_name": "Cà phê", "variance_pct": 3.0},  # đúng bằng mức: chưa vượt
+        {"material_name": "Đường", "variance_pct": 7.1},   # vượt
+        {"material_name": "Trà", "variance_pct": -12.0},   # dùng ít hơn định mức: không phải vượt
+        {"material_name": "Ly", "variance_pct": None},     # định mức = 0
+        {"material_name": "Đá", "variance_pct": 3.4},      # vượt
+    ]
+    out, c = N.mark_usage_variance(rows, 3)
+    assert [r["material_name"] for r in out] == ["Đường", "Đá", "Sữa", "Cà phê", "Trà", "Ly"]
+    assert {r["material_name"]: r["danh_gia"] for r in out} == {
+        "Đường": N.OVER, "Đá": N.OVER, "Sữa": N.WITHIN, "Cà phê": N.WITHIN, "Trà": N.WITHIN, "Ly": N.NOT_RATED}
+    assert c == {N.OVER: 2, N.WITHIN: 3, N.NOT_RATED: 1}
+    assert "danh_gia" not in rows[0]                      # không sửa dữ liệu gốc
+
+
+def _usage_variance(monkeypatch, config_pct, rows=None, truncated=False, **args):
+    from app.agent.business_config import Thresholds
+
+    async def fake_run(*a, **k):
+        return rows if rows is not None else [{"material_name": "Đường", "variance_pct": 4.0},
+                                              {"material_name": "Sữa", "variance_pct": 1.0}], truncated
+
+    monkeypatch.setattr(N, "run_template_file", fake_run)
+    monkeypatch.setattr(N, "load_thresholds", lambda: Thresholds(usage_variance_allowed_pct=config_pct))
+    return run(N.nvl_report.ainvoke({"report": "usage_variance", "period_text": "tháng 10/2026", **args},
+                                    {"configurable": {"user_id": "1", "user_role": "boss"}}))
+
+
+def test_usage_variance_uses_configured_allowed_pct(monkeypatch):
+    out = _usage_variance(monkeypatch, 3.0)
+    assert "dùng lố tối đa 3% so với định mức (theo config/thresholds.yaml)" in out
+    assert f"1 dòng (kho × NVL) {N.OVER}, 1 dòng {N.WITHIN}" in out
+    assert f"Đường | 4.0 | {N.OVER}" in out and f"Sữa | 1.0 | {N.WITHIN}" in out
+    out = _usage_variance(monkeypatch, 5.0)               # đổi mức trong file -> lượt sau dùng ngay
+    assert "tối đa 5%" in out and f"0 dòng (kho × NVL) {N.OVER}" in out
+
+
+def test_usage_variance_question_overrides_allowed_pct(monkeypatch):
+    out = _usage_variance(monkeypatch, 3.0, allowed_pct=0.5)
+    assert "tối đa 0.5% so với định mức (theo câu hỏi)" in out and f"2 dòng (kho × NVL) {N.OVER}" in out
+    assert "lớn hơn 0" in _usage_variance(monkeypatch, 3.0, allowed_pct=0)
+
+
+def test_usage_variance_without_allowed_pct_still_returns_data(monkeypatch):
+    out = _usage_variance(monkeypatch, None)
+    assert "Chưa đặt mức hao hụt cho phép" in out and "Đường | 4.0" in out and N.OVER not in out
+    out = _usage_variance(monkeypatch, 3.0, truncated=True)
+    assert "chỉ tính trên các dòng đã lấy" in out
+    assert "Không có dòng dữ liệu" in _usage_variance(monkeypatch, 3.0, rows=[])
+
+
+def test_coder_prompt_shows_allowed_pct(monkeypatch):
+    from app.agent.business_config import Thresholds
+    from app.agent.nodes import coder as coder_mod
+
+    monkeypatch.setattr(coder_mod, "load_thresholds", lambda: Thresholds(usage_variance_allowed_pct=3.0))
+    assert "dùng lố tối đa 3% so với định mức" in coder_mod.nvl_threshold_section({})[0]
+    monkeypatch.setattr(coder_mod, "load_thresholds", lambda: Thresholds())
+    assert "chưa đặt" in coder_mod.nvl_threshold_section({})[0]
 
 
 def test_nvl_report_rejects_bad_period(monkeypatch):
@@ -308,3 +372,6 @@ def test_coder_receives_nvl_context(monkeypatch):
     fixed = seen[0][0].content[0]["text"]   # khối system prompt cố định (được cache)
     assert knowledge.nvl_context() in fixed and "Quy tắc BẮT BUỘC" in fixed
     assert "nvl_report" in fixed            # prompt coder.md nhắc tool mới
+    changing = seen[0][0].content[1]["text"]  # khối đổi theo lượt: có mức hao hụt cho phép đang đặt
+    assert "Mức hao hụt NVL cho phép: dùng lố tối đa 3%" in changing
+    assert "dùng lố tối đa 3%" not in fixed   # con số đổi được nên không nằm trong khối được cache
