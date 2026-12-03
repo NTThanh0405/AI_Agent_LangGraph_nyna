@@ -5,7 +5,8 @@
 #   tong_quan  - Tổng quan doanh thu NYNA      cua_hang - Cửa hàng
 #   nen_tang   - Nền tảng                         san_pham - Sản phẩm
 #   hanh_vi    - Hành vi khách hàng
-# Thêm 2 trang bổ sung: hoi_vien (khách hàng & hội viên), don_online (đơn online & đối tác).
+# Thêm 3 trang bổ sung: hoi_vien (khách hàng & hội viên), don_online (đơn online & đối tác),
+#   kho_nvl (kho nguyên vật liệu: tồn kho, nhập mua, tiêu hao định mức, hủy; schema nvl).
 #
 # Cách dùng (tool gọi; LLM chỉ chọn trang + khoảng ngày):
 #     payload = build_report("2026-11-02", "2026-11-08", run_query,
@@ -82,6 +83,9 @@ COLUMN_LABELS = {
     "so_don_huy": "Đơn hủy", "gmv": "GMV", "km_quan": "KM quán chịu", "km_doi_tac": "KM đối tác chịu",
     "phut_xac_nhan": "Tổng phút xác nhận",
     "so_don_co_xac_nhan": "Đơn có giờ xác nhận",
+    "kho": "Kho", "nhom_nvl": "Nhóm NVL", "nha_cung_cap": "Nhà cung cấp", "nvl": "Nguyên vật liệu",
+    "gia_tri_nhap": "Nhập mua", "sl_nhap": "SL nhập (ĐV chính)", "tieu_hao_dm": "Tiêu hao định mức",
+    "gia_tri_huy": "Giá trị hủy", "ton_kho": "Tồn kho", "ton_am": "NVL tồn âm",
 }
 
 # --------------------------------------------------------------------------------------
@@ -295,10 +299,111 @@ JOIN dwh.v_channel ch ON ch.channel_key = o.channel_key
 GROUP BY 1, 2, 3, 4, 5, 6
 ORDER BY 2"""
 
+# Trang bổ sung Kho NVL (schema nvl, xem knowledge/nvl_context.md). Một dataset gộp 3 loại dòng (cột loai):
+#   'nhap'     nhập mua theo ngày × kho × nhóm NVL × NCC × NVL: gia_tri_nhap = total_amount (gồm VAT),
+#              sl_nhap = base_qty (đơn vị chính, chỉ dùng tính giá TB của TỪNG NVL);
+#   'tieu_hao' theo ngày × kho × nhóm NVL: tieu_hao_dm = std_usage_qty × unit_cost (giá vốn hệ thống),
+#              gia_tri_huy = waste_value;
+#   'ton'      tồn kho ngày gần nhất <= ngày cuối kỳ của từng kho (kỳ trước: <= ngày cuối kỳ trước) theo
+#              kho × nhóm × NVL: ton_kho = close_value, ton_am = 1 nếu close_qty < 0. Dòng này để TRỐNG
+#              ngay_qd và nha_cung_cap; bộ lọc ngày / NCC khai báo keep_empty nên không loại nó đi
+#              (tồn kho luôn là số ngày cuối kỳ, không đổi theo bộ lọc ngày).
+# Chỉ kho đang hoạt động. Tồn kho / tiêu hao / hủy chỉ tính NVL tồn kho (is_stock_item); nhập mua tính cả
+# khoản chi phí không tồn kho (phí ship, chi phí in...) vì đó vẫn là tiền mua vào.
+_KHO_NVL_SQL = "WITH " + _PERIOD_CTE + """,
+k AS (
+  SELECT w.code, COALESCE(NULLIF(w.name, ''), w.code) AS kho
+  FROM nvl.dim_warehouse w
+  WHERE w.is_active
+),
+m_all AS (
+  SELECT x.code, x.is_stock_item, COALESCE(NULLIF(x.name, ''), x.code) AS nvl,
+         COALESCE(NULLIF(x.item_group_name, ''), 'Chưa phân nhóm') AS nhom_nvl
+  FROM nvl.dim_material x
+),
+m AS (
+  SELECT code, nvl, nhom_nvl FROM m_all WHERE is_stock_item
+),
+nhap AS (
+  SELECT 'nhap'::text AS loai,
+         CASE WHEN f.doc_date >= r.d_from THEN 'nay' ELSE 'truoc' END AS ky,
+         CASE WHEN f.doc_date >= r.d_from THEN f.doc_date ELSE f.doc_date + r.n END AS ngay_qd,
+         k.kho, m.nhom_nvl,
+         COALESCE(NULLIF(s.name, ''), f.supplier_code, 'Chưa rõ') AS nha_cung_cap,
+         m.nvl,
+         SUM(f.total_amount) AS gia_tri_nhap,
+         SUM(f.base_qty) AS sl_nhap,
+         NULL::numeric AS tieu_hao_dm, NULL::numeric AS gia_tri_huy,
+         NULL::numeric AS ton_kho, NULL::int AS ton_am
+  FROM nvl.fact_purchase_line f
+  CROSS JOIN r
+  JOIN k ON k.code = f.warehouse_code
+  JOIN m_all m ON m.code = f.material_code
+  LEFT JOIN nvl.dim_supplier s ON s.code = f.supplier_code
+  WHERE f.doc_date BETWEEN r.p_from AND r.d_to
+  GROUP BY 1, 2, 3, 4, 5, 6, 7
+),
+tieu_hao AS (
+  SELECT 'tieu_hao'::text AS loai,
+         CASE WHEN d.date >= r.d_from THEN 'nay' ELSE 'truoc' END AS ky,
+         CASE WHEN d.date >= r.d_from THEN d.date ELSE d.date + r.n END AS ngay_qd,
+         k.kho, m.nhom_nvl,
+         NULL::text AS nha_cung_cap, NULL::text AS nvl,
+         NULL::numeric AS gia_tri_nhap, NULL::numeric AS sl_nhap,
+         SUM(d.std_usage_qty * d.unit_cost) AS tieu_hao_dm,
+         SUM(d.waste_value) AS gia_tri_huy,
+         NULL::numeric AS ton_kho, NULL::int AS ton_am
+  FROM nvl.fact_stock_daily d
+  CROSS JOIN r
+  JOIN k ON k.code = d.warehouse_code
+  JOIN m ON m.code = d.material_code
+  WHERE d.date BETWEEN r.p_from AND r.d_to
+    AND (d.std_usage_qty <> 0 OR d.waste_qty <> 0)
+  GROUP BY 1, 2, 3, 4, 5
+),
+ngay_ton AS (
+  SELECT 'nay'::text AS ky, d.warehouse_code, MAX(d.date) AS date
+  FROM nvl.fact_stock_daily d CROSS JOIN r
+  WHERE d.date <= r.d_to
+  GROUP BY d.warehouse_code
+  UNION ALL
+  SELECT 'truoc'::text, d.warehouse_code, MAX(d.date)
+  FROM nvl.fact_stock_daily d CROSS JOIN r
+  WHERE d.date < r.d_from
+  GROUP BY d.warehouse_code
+),
+ton AS (
+  SELECT 'ton'::text AS loai, t.ky, NULL::date AS ngay_qd,
+         k.kho, m.nhom_nvl,
+         NULL::text AS nha_cung_cap, m.nvl,
+         NULL::numeric AS gia_tri_nhap, NULL::numeric AS sl_nhap,
+         NULL::numeric AS tieu_hao_dm, NULL::numeric AS gia_tri_huy,
+         SUM(d.close_value) AS ton_kho,
+         COUNT(*) FILTER (WHERE d.close_qty < 0)::int AS ton_am
+  FROM ngay_ton t
+  JOIN nvl.fact_stock_daily d ON d.warehouse_code = t.warehouse_code AND d.date = t.date
+  JOIN k ON k.code = d.warehouse_code
+  JOIN m ON m.code = d.material_code
+  WHERE d.close_qty <> 0
+  GROUP BY 1, 2, 3, 4, 5, 6, 7
+)
+SELECT loai, ky, ngay_qd, kho, nhom_nvl, nha_cung_cap, nvl,
+       gia_tri_nhap, sl_nhap, tieu_hao_dm, gia_tri_huy, ton_kho, ton_am
+FROM nhap
+UNION ALL
+SELECT loai, ky, ngay_qd, kho, nhom_nvl, nha_cung_cap, nvl,
+       gia_tri_nhap, sl_nhap, tieu_hao_dm, gia_tri_huy, ton_kho, ton_am
+FROM tieu_hao
+UNION ALL
+SELECT loai, ky, ngay_qd, kho, nhom_nvl, nha_cung_cap, nvl,
+       gia_tri_nhap, sl_nhap, tieu_hao_dm, gia_tri_huy, ton_kho, ton_am
+FROM ton"""
+
 # --------------------------------------------------------------------------------------
 # Khai báo trang.
-#  filter : {label, column, type: date|select}
-#  kpi    : {label, column, agg: sum|avg|ratio|count, denom?, format, good_when: up|down|neutral, hint?}
+#  filter : {label, column, type: date|select, keep_empty? (dòng để trống cột này không bị lọc đi)}
+#  kpi    : {label, column, agg: sum|avg|ratio|ratio_days|count, denom?, format, good_when: up|down|neutral, hint?}
+#           ratio_days = tổng(column) ÷ (tổng(denom) ÷ số ngày đang lọc), vd. số ngày tồn kho
 #  line/bar/pie/doughnut:
 #           {title, type, x, y[], x_order?, x_format: date|weekday, x_values? (trục cố định),
 #            agg?, denom?, compare (true | [cột]), color_by? (bar: chồng; line: mỗi nhóm 1 đường),
@@ -308,13 +413,15 @@ ORDER BY 2"""
 #            where? {cột: giá trị} (lọc cố định riêng khối), exclude? {cột: [giá trị]} (bỏ giá trị khỏi khối),
 #            null_as_zero? (khi xếp, nhãn không có số = 0), positive_only? (chỉ giữ nhãn có số kỳ này > 0),
 #            compare_series? [{ky, label, label_week?, dash?, alpha?}] (dùng với color_by: mỗi nhóm thêm
-#            đường so sánh của kỳ 'ky', vd. 'truoc')}
+#            đường so sánh của kỳ 'ky', vd. 'truoc'), line_y? [cột] (bar: các cột y này vẽ thành đường,
+#            biểu đồ kết hợp), y_colors? {cột: [màu sáng, màu tối]}}
 #  table  : {x, x_label?, columns: [{label, column, agg?, denom?, format, delta?, delta_label?,
-#            share? (tỉ trọng trên tổng), good_when?}], total?, sort?, sort_by?, limit?}
+#            share? (tỉ trọng trên tổng), good_when?, delta_only? (chỉ hiện cột ± kỳ trước),
+#            no_total? (để trống ô dòng Tổng)}], total?, sort?, sort_by?, limit?}
 #  pivot  : {row, col, row_label?, col_label?, values: [{label, column, agg?, denom?, format?,
 #            share?: 'row'|'col', heat?}], total?, row_order?, sort?, limit?}
 #  heatmap: {row, x, row_label?, row_order?, x_values?|x_order?, value: {column, agg?, denom?, format?}}
-#  format : compact | number | decimal | decimal1 | percent | vnd | minutes
+#  format : compact | number | decimal | decimal1 | percent | percent2 (2 số lẻ) | vnd | minutes
 #  span 1..12 (lưới 12 cột)
 # --------------------------------------------------------------------------------------
 _F_NGAY = {"label": "Ngày", "column": "ngay_qd", "type": "date"}
@@ -558,6 +665,68 @@ PRESETS = {
         ],
         "sql_template": _DON_ONLINE_SQL,
     },
+
+    # ---------------- Bổ sung: Kho nguyên vật liệu (schema nvl) ----------------
+    "kho_nvl": {
+        "name": "Kho NVL", "title": "Kho nguyên vật liệu",
+        "description": "Tồn kho, nhập mua và tiêu hao NVL theo định mức: giá trị tồn kho (ngày cuối kỳ), số ngày "
+                       "tồn kho, giá trị nhập mua, tiêu hao định mức, tỷ lệ hao hụt (hủy ÷ tiêu hao định mức), số "
+                       "NVL tồn âm; nhập mua và tiêu hao theo ngày, nhập mua theo nhà cung cấp, bảng theo kho, "
+                       "top NVL nhập mua (giá mua so với kỳ trước).",
+        "theme": "nyna",
+        "filters": [{**_F_NGAY, "label": "Khoảng ngày", "keep_empty": True},
+                    {"label": "Kho", "column": "kho", "type": "select"},
+                    {"label": "Nhóm NVL", "column": "nhom_nvl", "type": "select"},
+                    {"label": "Nhà cung cấp", "column": "nha_cung_cap", "type": "select", "keep_empty": True}],
+        "kpis": [
+            {"label": "Giá trị tồn kho", "column": "ton_kho", "agg": "sum", "format": "compact",
+             "good_when": "neutral", "hint": "Tại ngày cuối kỳ"},
+            {"label": "Số ngày tồn kho", "column": "ton_kho", "agg": "ratio_days", "denom": "tieu_hao_dm",
+             "format": "decimal1", "good_when": "down", "hint": "Tồn kho ÷ tiêu hao định mức TB/ngày"},
+            {"label": "Giá trị nhập mua", "column": "gia_tri_nhap", "agg": "sum", "format": "compact",
+             "good_when": "neutral"},
+            {"label": "Tiêu hao NVL định mức", "column": "tieu_hao_dm", "agg": "sum", "format": "compact",
+             "good_when": "neutral"},
+            {"label": "Tỷ lệ hao hụt", "column": "gia_tri_huy", "agg": "ratio", "denom": "tieu_hao_dm",
+             "format": "percent2", "good_when": "down", "hint": "Giá trị hủy ÷ tiêu hao định mức"},
+            {"label": "Mã NVL tồn âm", "column": "ton_am", "agg": "sum", "format": "number",
+             "good_when": "down", "hint": "Số dòng kho × NVL tồn < 0"},
+        ],
+        "charts": [
+            {"title": "Nhập mua và tiêu hao định mức theo ngày", "type": "bar",
+             "x": "ngay_qd", "x_format": "date", "y": ["gia_tri_nhap", "tieu_hao_dm"],
+             "line_y": ["tieu_hao_dm"], "y_colors": {"tieu_hao_dm": ["#8E1B22", "#F08A90"]},
+             "exclude": {"loai": ["ton"]}, "hide_empty": True, "span": 7},
+            {"title": "Nhập mua theo nhà cung cấp", "type": "bar", "horizontal": True,
+             "x": "nha_cung_cap", "y": ["gia_tri_nhap"], "where": {"loai": "nhap"},
+             "sort": "desc", "limit": 15, "legend": False, "span": 5},
+            {"title": "Tình hình theo kho", "type": "table", "x": "kho", "x_label": "Kho",
+             "columns": [
+                 {"label": "Tồn kho", "column": "ton_kho", "format": "compact"},
+                 {"label": "Ngày tồn", "column": "ton_kho", "agg": "ratio_days", "denom": "tieu_hao_dm",
+                  "format": "decimal1"},
+                 {"label": "Nhập mua", "column": "gia_tri_nhap", "format": "compact"},
+                 {"label": "Tiêu hao ĐM", "column": "tieu_hao_dm", "format": "compact"},
+                 {"label": "% hao hụt", "column": "gia_tri_huy", "agg": "ratio", "denom": "tieu_hao_dm",
+                  "format": "percent2"},
+                 {"label": "Tồn âm", "column": "ton_am", "format": "number"},
+             ],
+             "total": True, "total_label": "Total", "sort": "desc", "sort_by": "ton_kho", "span": 7},
+            # Giá mua TB của từng NVL (tiền ÷ số lượng đơn vị chính) so với kỳ trước; dòng Tổng để trống
+            # vì cộng giá của nhiều NVL khác đơn vị là vô nghĩa.
+            {"title": "Top NVL nhập mua", "type": "table", "x": "nvl", "x_label": "Nguyên vật liệu",
+             "exclude": {"loai": ["tieu_hao"]},
+             "columns": [
+                 {"label": "Nhập", "column": "gia_tri_nhap", "format": "compact"},
+                 {"label": "Giá vs KT", "column": "gia_tri_nhap", "agg": "ratio", "denom": "sl_nhap",
+                  "delta": True, "delta_only": True, "no_total": True, "good_when": "down"},
+                 {"label": "Tồn kho", "column": "ton_kho", "format": "compact"},
+             ],
+             "total": True, "total_label": "Total", "sort": "desc", "sort_by": "gia_tri_nhap",
+             "limit": 20, "span": 5},
+        ],
+        "sql_template": _KHO_NVL_SQL,
+    },
 }
 
 # Thứ tự trang của báo cáo NYNA (theo mẫu)
@@ -566,8 +735,8 @@ REPORT_PAGES = ["tong_quan", "cua_hang", "nen_tang", "san_pham", "hanh_vi"]
 PAGE_NAMES = [n for n, p in PRESETS.items() if p.get("sql_template")]
 
 _CHART_TYPES = {"line", "bar", "pie", "doughnut", "table", "pivot", "heatmap"}
-_AGGS = {"sum", "avg", "ratio", "count"}
-_FORMATS = {"compact", "number", "decimal", "decimal1", "percent", "vnd", "minutes"}
+_AGGS = {"sum", "avg", "ratio", "ratio_days", "count"}
+_FORMATS = {"compact", "number", "decimal", "decimal1", "percent", "percent2", "vnd", "minutes"}
 _FILTER_TYPES = {"date", "select"}
 _TOKENS = ("__D_FROM__", "__D_TO__", "__P_FROM__", "__N__")
 
@@ -738,10 +907,12 @@ def validate_presets() -> None:
             errs.append(f"{where}: thiếu column")
         if s.get("agg", "sum") not in _AGGS:
             errs.append(f"{where}: agg sai")
-        if s.get("agg") == "ratio" and not s.get("denom"):
+        if s.get("agg") in ("ratio", "ratio_days") and not s.get("denom"):
             errs.append(f"{where}: ratio thiếu denom")
         if s.get("format") and s["format"] not in _FORMATS:
             errs.append(f"{where}: format sai")
+        if s.get("delta_only") and not s.get("delta"):
+            errs.append(f"{where}: delta_only cần delta")
 
     for name, p in PRESETS.items():
         where = f"preset '{name}'"
@@ -760,8 +931,11 @@ def validate_presets() -> None:
             elif t in ("line", "bar", "pie", "doughnut"):
                 if not c.get("x") or not c.get("y"):
                     errs.append(f"{w}: thiếu x hoặc y")
-                if c.get("agg") == "ratio" and not c.get("denom"):
+                if c.get("agg") in ("ratio", "ratio_days") and not c.get("denom"):
                     errs.append(f"{w}: ratio thiếu denom")
+                bad_line = [y for y in c.get("line_y", []) if y not in c.get("y", [])]
+                if bad_line:
+                    errs.append(f"{w}: line_y {bad_line} phải nằm trong y")
             elif t == "table":
                 for s in c.get("columns", []):
                     chk_spec(w, s)

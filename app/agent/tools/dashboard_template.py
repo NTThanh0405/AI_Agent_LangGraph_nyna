@@ -246,6 +246,7 @@ TEMPLATE = r"""<!DOCTYPE html>
           case 'decimal': return D2.format(v);
           case 'decimal1': return D1.format(v);
           case 'percent': return D1.format(v * 100) + '%';
+          case 'percent2': return D2.format(v * 100) + '%';
           case 'vnd': return N0.format(v) + ' ₫';
           case 'minutes': return D1.format(v) + ' phút';
           default: return compact(v);
@@ -255,6 +256,7 @@ TEMPLATE = r"""<!DOCTYPE html>
         if (!ok(v)) return '';
         switch (kind) {
           case 'percent': return D1.format(v * 100) + '%';
+          case 'percent2': return D2.format(v * 100) + '%';
           case 'decimal': return D2.format(v);
           case 'decimal1': case 'minutes': return D1.format(v);
           case 'number': return Math.abs(v) >= 1e4 ? compact(v) : N0.format(v);
@@ -262,7 +264,7 @@ TEMPLATE = r"""<!DOCTYPE html>
         }
       },
       axis: function (kind, v) {
-        if (kind === 'percent') return N0.format(v * 100) + '%';
+        if (kind === 'percent' || kind === 'percent2') return N.format(v * 100) + '%';
         if (kind === 'decimal' || kind === 'decimal1' || kind === 'minutes') return N.format(v);
         return Math.abs(v) < 1e3 ? N.format(v) : compact(v);
       },
@@ -341,6 +343,9 @@ TEMPLATE = r"""<!DOCTYPE html>
 
   // ---------- lọc: một lần cho mỗi lần đổi bộ lọc ----------
   // all = mọi dòng qua bộ lọc chọn (bỏ qua lọc ngày và kỳ) — dùng cho khối scope: 'all' (vd. theo tuần)
+  // Bộ lọc keep_empty: dòng để trống cột lọc vẫn được giữ (vd. dòng tồn kho không có ngày / nhà cung cấp
+  // không bị bộ lọc ngày hay nhà cung cấp loại đi).
+  function isEmpty(v) { return v === null || v === undefined || v === ''; }
   function filtered(view) {
     var d = view.d, ci = d._ci, kyi = ci.ky, cur = [], prev = [], all = [], sel = [], dates = [], ex = {};
     d.filters.forEach(function (f) {
@@ -351,10 +356,15 @@ TEMPLATE = r"""<!DOCTYPE html>
     });
     d.dataset.rows.forEach(function (r) {
       var j;
-      for (j = 0; j < sel.length; j++) if (key(r[ci[sel[j].column]]) !== view.st[sel[j].column]) return;
+      for (j = 0; j < sel.length; j++) {
+        var sv = r[ci[sel[j].column]];
+        if (sel[j].keep_empty && isEmpty(sv)) continue;
+        if (key(sv) !== view.st[sel[j].column]) return;
+      }
       all.push(r);
       for (j = 0; j < dates.length; j++) {
         var val = view.st[dates[j].column], s = day(r[ci[dates[j].column]]);
+        if (dates[j].keep_empty && !s) continue;
         if ((val[0] && s < val[0]) || (val[1] && s > val[1])) return;
       }
       var k = kyi === undefined ? 'nay' : r[kyi];
@@ -392,6 +402,9 @@ TEMPLATE = r"""<!DOCTYPE html>
   }
 
   // ---------- cộng gộp ----------
+  // Số ngày của khoảng đang lọc, cho agg 'ratio_days' (vd. số ngày tồn kho = tồn ÷ tiêu hao TB mỗi ngày).
+  // Đặt trong refresh() trước khi vẽ; vẽ chạy đồng bộ nên mọi khối dùng đúng số ngày của lần lọc đó.
+  var DAYS = 0;
   function groupBy(rows, kf) {
     var m = new Map();
     rows.forEach(function (r) {
@@ -415,6 +428,10 @@ TEMPLATE = r"""<!DOCTYPE html>
     if (agg === 'ratio') {
       var a = sumCol(rows, i), b = sumCol(rows, d._ci[denom]);
       return (a === null || !b) ? null : a / b;
+    }
+    if (agg === 'ratio_days') {   // tổng(column) ÷ (tổng(denom) ÷ số ngày đang lọc)
+      var a2 = sumCol(rows, i), b2 = sumCol(rows, d._ci[denom]);
+      return (a2 === null || !b2 || !DAYS) ? null : a2 * DAYS / b2;
     }
     if (agg === 'avg') {
       var s = 0, n = 0;
@@ -542,11 +559,12 @@ TEMPLATE = r"""<!DOCTYPE html>
     } else {
       var single = ys.length === 1;
       ys.forEach(function (col, j) {
-        var lab = colLabel(d, c, col), color = paletteAt(tc, j), cmpThis = useCompare && cmpSet.indexOf(col) >= 0;
-        series.push({ name: cmpThis ? (single ? 'Kỳ này' : lab + ' – kỳ này') : lab, values: vals(gcur, col), color: color });
+        var yc = (c.y_colors || {})[col];
+        var lab = colLabel(d, c, col), color = yc ? pick(yc) : paletteAt(tc, j), cmpThis = useCompare && cmpSet.indexOf(col) >= 0;
+        series.push({ name: cmpThis ? (single ? 'Kỳ này' : lab + ' – kỳ này') : lab, values: vals(gcur, col), color: color, col: col });
         if (cmpThis) {
           series.push({ name: single ? 'Kỳ trước' : lab + ' – kỳ trước', values: vals(gprev, col),
-            color: single ? tc.prev : hexAlpha(color, 0.4), prev: true });
+            color: single ? tc.prev : hexAlpha(color, 0.4), prev: true, col: col });
         }
       });
     }
@@ -602,9 +620,14 @@ TEMPLATE = r"""<!DOCTYPE html>
     }
     function mval(rows, s) { return metric(rows, d, s.column, s.agg, s.denom); }
     var head = [{ t: c.x_label || colLabel(d, null, c.x) }], csvCols = [head[0].t];
+    // delta_only: chỉ hiện cột ± kỳ trước (tiêu đề = label); no_total: để trống ô của cột ở dòng Tổng
+    // (vd. giá TB của nhiều NVL khác đơn vị cộng lại là vô nghĩa)
+    function hasDelta(s) { return s.delta && hasKy && !s.share; }
+    function onlyDelta(s) { return s.delta_only && hasDelta(s); }
     specs.forEach(function (s) {
+      if (onlyDelta(s)) { head.push({ t: s.label, num: true }); csvCols.push(s.label); return; }
       head.push({ t: s.label, num: true }); csvCols.push(s.label);
-      if (s.delta && hasKy && !s.share) {
+      if (hasDelta(s)) {
         var dl = s.delta_label || '± kỳ trước';
         head.push({ t: dl, num: true }); csvCols.push(s.label + ' ' + dl);
       }
@@ -612,10 +635,15 @@ TEMPLATE = r"""<!DOCTYPE html>
     function line(label, cur, prev, isTotal) {
       var cells = [{ t: label, cls: isTotal ? '' : 'rh' }], raw = [label];
       specs.forEach(function (s) {
+        if (isTotal && s.no_total) {
+          var nCells = onlyDelta(s) ? 1 : (hasDelta(s) ? 2 : 1);
+          for (var q = 0; q < nCells; q++) { cells.push({ t: '', num: true }); raw.push(null); }
+          return;
+        }
         var a = mval(cur, s);
         if (s.share) { var t = mval(f.cur, s); a = (a !== null && t) ? a / t : null; }
-        cells.push({ t: F.full(s.share ? (s.format || 'percent') : s.format, a), num: true }); raw.push(a);
-        if (s.delta && hasKy && !s.share) {
+        if (!onlyDelta(s)) { cells.push({ t: F.full(s.share ? (s.format || 'percent') : s.format, a), num: true }); raw.push(a); }
+        if (hasDelta(s)) {
           var b = mval(prev, s);
           cells.push(deltaCell(F, a, b, s.good_when === 'down'));
           raw.push(ok(a) && ok(b) && b ? (a - b) / Math.abs(b) : null);
@@ -783,9 +811,18 @@ TEMPLATE = r"""<!DOCTYPE html>
       var ctx = chart.ctx, hz = chart.options.indexAxis === 'y', F = fmtFor(o.style);
       ctx.save();
       ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
-      function drawAt(pt, v) {
+      function drawAt(pt, v, box) {
         var t = F.short(o.kind, v);
         if (!t) return;
+        if (box) {   // nhãn có nền (đường vẽ trên cột): đặt dưới điểm, nền nhạt để không chìm vào cột
+          var w = ctx.measureText(t).width + 8, h = 15, x0 = pt.x - w / 2, y0 = pt.y + 6;
+          var fg = ctx.fillStyle;
+          ctx.fillStyle = box;
+          if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(x0, y0, w, h, 3); ctx.fill(); } else ctx.fillRect(x0, y0, w, h);
+          ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(t, pt.x, y0 + h / 2 + 0.5);
+          return;
+        }
         if (hz) { ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, pt.x + 4, pt.y); }
         else { ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(t, pt.x, pt.y - 5); }
       }
@@ -809,7 +846,7 @@ TEMPLATE = r"""<!DOCTYPE html>
           meta.data.forEach(function (pt, i) {
             var v = ds.data[i];
             if (v === null || v === undefined || v === 0) return;
-            drawAt(pt, v);
+            drawAt(pt, v, ds.labelBox);
           });
         });
       }
@@ -841,13 +878,17 @@ TEMPLATE = r"""<!DOCTYPE html>
           backgroundColor: m.keys.map(function (k, i) { return k === OTHER ? tc.prev : paletteAt(tc, i); }),
           borderColor: panel, borderWidth: 2 };
       }
-      if (c.type === 'line') {
-        return { label: s.name, data: s.values, borderColor: s.color, backgroundColor: s.color,
+      // line_y: cột y vẽ thành đường trên biểu đồ cột (biểu đồ kết hợp), đường nằm trên cột
+      var asLine = c.type === 'bar' && !hz && (c.line_y || []).indexOf(s.col) >= 0;
+      if (c.type === 'line' || asLine) {
+        var ds = { label: s.name, data: s.values, borderColor: s.color, backgroundColor: s.color,
           tension: 0.25, cubicInterpolationMode: 'monotone', spanGaps: true,
           borderWidth: s.dash ? 1.5 : 2, pointRadius: s.dash ? 0 : (m.labels.length > 45 ? 0 : 3),
           borderDash: s.dash || (s.prev ? [5, 4] : []), labelColor: s.prev ? muted : ink, noLabel: !!s.dash };
+        if (asLine) { ds.type = 'line'; ds.order = 0; ds.labelColor = s.color; ds.labelBox = hexAlpha(panel, 0.88); }
+        return ds;
       }
-      return { label: s.name, data: s.values, backgroundColor: s.color, borderRadius: 1,
+      return { order: 1, label: s.name, data: s.values, backgroundColor: s.color, borderRadius: 1,
         maxBarThickness: hz ? 14 : 34, categoryPercentage: 0.75, barPercentage: 0.9,
         noLabel: !!s.prev, labelColor: ink };
     });
@@ -930,6 +971,11 @@ TEMPLATE = r"""<!DOCTYPE html>
     // Dò điểm theo trục danh mục: cột ngang (indexAxis 'y') phải dò theo trục dọc, nếu không
     // tooltip không bám đúng hàng đang rê chuột.
     if (!isPie) options.interaction = { mode: 'index', intersect: false, axis: hz ? 'y' : 'x' };
+    if (c.line_y) {   // biểu đồ kết hợp: chú thích và tooltip giữ thứ tự khai báo y (order chỉ để đường nằm trên cột)
+      var byIdx = function (a, b) { return a.datasetIndex - b.datasetIndex; };
+      options.plugins.legend.labels.sort = byIdx;
+      options.plugins.tooltip.itemSort = byIdx;
+    }
     return new Chart(canvas, { type: c.type, data: { labels: m.labels, datasets: datasets }, plugins: [labelPlugin], options: options });
   }
 
@@ -952,10 +998,10 @@ TEMPLATE = r"""<!DOCTYPE html>
       if (hasPrev) {
         var pv = metric(f.prev, d, k.column, k.agg, k.denom);
         var ln = el('div', 'd flat');
-        if (cv === null || pv === null || (pv === 0 && k.format !== 'percent')) {
+        if (cv === null || pv === null || (pv === 0 && k.format !== 'percent' && k.format !== 'percent2')) {
           ln.textContent = 'Không có số liệu kỳ trước';
         } else {
-          var isPct = k.format === 'percent';    // tỉ lệ: so bằng điểm %
+          var isPct = k.format === 'percent' || k.format === 'percent2';    // tỉ lệ: so bằng điểm %
           var dl = isPct ? cv - pv : (cv - pv) / Math.abs(pv);
           if (Math.abs(dl) < 0.0005) {
             ln.textContent = isPct ? 'Không đổi so với kỳ trước' : F.pct(0) + ' so với kỳ trước';
@@ -1053,6 +1099,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 
   function refresh(view) {
     var f = filtered(view);
+    DAYS = f.days;
     renderSub(view);
     renderKpis(view, f);
     renderPanels(view, f);
@@ -1099,7 +1146,9 @@ TEMPLATE = r"""<!DOCTYPE html>
         var sel = el('select');
         sel.setAttribute('aria-label', f.label);
         var o0 = el('option', '', 'Tất cả'); o0.value = ''; sel.appendChild(o0);
-        var vals = Array.from(new Set(d.dataset.rows.map(function (r) { return key(r[ci]); })));
+        var vals = Array.from(new Set(d.dataset.rows
+          .filter(function (r) { return !(f.keep_empty && isEmpty(r[ci])); })
+          .map(function (r) { return key(r[ci]); })));
         vals.sort(function (a, b) { return a.localeCompare(b, 'vi', { numeric: true }); });
         vals.forEach(function (x) { var o = el('option', '', x); o.value = x; sel.appendChild(o); });
         sel.addEventListener('change', function () { view.st[f.column] = sel.value; refresh(view); });

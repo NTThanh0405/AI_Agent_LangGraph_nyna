@@ -29,7 +29,8 @@ def _universal_row() -> tuple[list[str], list]:
     text = {"ky": "nay", "ngay_qd": date(2026, 11, 2), "gio": "08:00", "ca": "Sáng (5–10h)", "thu": "T2",
             "cua_hang": "</script><script>alert(1)</script>", "tuan": "02/11 – 08/11", "loai_dong": "Món chính"}
     row = [text.get(c, 1 if c.endswith("_stt") else (10 if c.startswith(("so_", "doanh", "gmv", "km_", "phut",
-                                                                          "giam", "gia_von", "hoa")) else "x"))
+                                                                          "giam", "gia_von", "hoa", "gia_tri",
+                                                                          "sl_", "tieu_hao", "ton_")) else "x"))
            for c in cols]
     return cols, [row]
 
@@ -177,3 +178,46 @@ async def test_custom_default_dashboard_still_works(env):
         "charts": [{"title": "Doanh thu", "type": "line", "x": "ngay", "y": ["doanh_thu"]}],
     }]})
     assert "Doanh thu theo ngày" in out and "https://dash.test/" in out
+
+
+# ---------------------------------------------------------------- trang Kho NVL
+
+@pytest.mark.asyncio
+async def test_kho_nvl_page_for_manager(env):
+    out = await _call({"pages": ["kho_nvl"], "period_start": "2026-11-23", "period_end": "2026-11-29"})
+    assert "https://dash.test/" in out and "Kho NVL" in out
+    assert "Kho nguyên vật liệu" in _html(env)
+    sql = env.pool.calls[0]
+    assert "nvl.fact_stock_daily" in sql and "nvl.fact_purchase_line" in sql and "nvl_raw" not in sql
+
+
+@pytest.mark.asyncio
+async def test_kho_nvl_denied_for_staff_without_nvl_scope(env):
+    out = await _call({"pages": ["kho_nvl"]}, STAFF)
+    assert "từ chối" in out and not list(env.dir.glob("*.html"))
+
+
+def test_kho_nvl_snapshot_rows_kept_by_date_and_supplier_filters():
+    # Dòng tồn kho để trống ngay_qd / nha_cung_cap: hai bộ lọc này phải giữ dòng trống, nếu không
+    # chọn ngày hoặc nhà cung cấp sẽ làm mất toàn bộ tồn kho.
+    f = {x["column"]: x for x in P.PRESETS["kho_nvl"]["filters"]}
+    assert f["ngay_qd"].get("keep_empty") and f["nha_cung_cap"].get("keep_empty")
+    assert not f["kho"].get("keep_empty") and not f["nhom_nvl"].get("keep_empty")
+    sql = P.build_dataset_sql("kho_nvl", "2026-11-23", "2026-11-29")
+    assert "NULL::date AS ngay_qd" in sql
+
+
+def test_kho_nvl_not_in_default_report():
+    assert "kho_nvl" in P.PAGE_NAMES and "kho_nvl" not in P.REPORT_PAGES
+    assert AnalysisBrief(question="x", dashboard_pages=["kho_nvl"]).dashboard_pages == ["kho_nvl"]
+
+
+@pytest.mark.parametrize("patch, err", [
+    ({"kpis": [{"label": "a", "column": "ton_kho", "agg": "ratio_days"}]}, "ratio thiếu denom"),
+    ({"charts": [{"title": "a", "type": "bar", "x": "kho", "y": ["ton_kho"], "line_y": ["khac"]}]}, "line_y"),
+    ({"kpis": [{"label": "a", "column": "ton_kho", "format": "percent3"}]}, "format sai"),
+])
+def test_validate_presets_checks_new_options(monkeypatch, patch, err):
+    monkeypatch.setitem(P.PRESETS, "kho_nvl", {**P.PRESETS["kho_nvl"], **patch})
+    with pytest.raises(ValueError, match=err):
+        P.validate_presets()
