@@ -671,8 +671,8 @@ PRESETS = {
         "name": "Kho NVL", "title": "Kho nguyên vật liệu",
         "description": "Tồn kho, nhập mua và tiêu hao NVL theo định mức: giá trị tồn kho (ngày cuối kỳ), số ngày "
                        "tồn kho, giá trị nhập mua, tiêu hao định mức, tỷ lệ hao hụt (hủy ÷ tiêu hao định mức), số "
-                       "NVL tồn âm; nhập mua và tiêu hao theo ngày, nhập mua theo nhà cung cấp, bảng theo kho, "
-                       "top NVL nhập mua (giá mua so với kỳ trước).",
+                       "NVL tồn âm; nhập mua và tiêu hao theo ngày, bảng theo kho, giá trị hủy theo kho, "
+                       "top NVL nhập mua (giá mua so với kỳ trước), top nhà cung cấp.",
         "theme": "nyna",
         "filters": [{**_F_NGAY, "label": "Khoảng ngày", "keep_empty": True},
                     {"label": "Kho", "column": "kho", "type": "select"},
@@ -693,13 +693,14 @@ PRESETS = {
              "good_when": "down", "hint": "Số dòng kho × NVL tồn < 0"},
         ],
         "charts": [
+            # Bố cục cân: mỗi hàng dưới biểu đồ theo ngày là MỘT bảng (7 cột lưới) + MỘT biểu đồ (5 cột lưới)
+            # cao bằng nhau, để không khối nào thừa khoảng trắng:
+            #   hàng 1: theo ngày (cả hàng); hàng 2: bảng theo kho + giá trị hủy theo kho (~300px, 7 kho);
+            #   hàng 3: top 15 NVL nhập mua + top 15 nhà cung cấp (520px = chiều cao tối đa của bảng, bảng tự cuộn).
             {"title": "Nhập mua và tiêu hao định mức theo ngày", "type": "bar",
              "x": "ngay_qd", "x_format": "date", "y": ["gia_tri_nhap", "tieu_hao_dm"],
              "line_y": ["tieu_hao_dm"], "y_colors": {"tieu_hao_dm": ["#8E1B22", "#F08A90"]},
-             "exclude": {"loai": ["ton"]}, "hide_empty": True, "span": 7},
-            {"title": "Nhập mua theo nhà cung cấp", "type": "bar", "horizontal": True,
-             "x": "nha_cung_cap", "y": ["gia_tri_nhap"], "where": {"loai": "nhap"},
-             "sort": "desc", "limit": 15, "legend": False, "span": 5},
+             "exclude": {"loai": ["ton"]}, "hide_empty": True, "height": 340, "span": 12},
             {"title": "Tình hình theo kho", "type": "table", "x": "kho", "x_label": "Kho",
              "columns": [
                  {"label": "Tồn kho", "column": "ton_kho", "format": "compact"},
@@ -712,9 +713,12 @@ PRESETS = {
                  {"label": "Tồn âm", "column": "ton_am", "format": "number"},
              ],
              "total": True, "total_label": "Total", "sort": "desc", "sort_by": "ton_kho", "span": 7},
+            {"title": "Giá trị hủy theo kho", "type": "bar", "x": "kho", "y": ["gia_tri_huy"],
+             "where": {"loai": "tieu_hao"}, "sort": "desc", "hide_empty": True, "legend": False,
+             "height": 300, "span": 5},
             # Giá mua TB của từng NVL (tiền ÷ số lượng đơn vị chính) so với kỳ trước; dòng Tổng để trống
             # vì cộng giá của nhiều NVL khác đơn vị là vô nghĩa.
-            {"title": "Top NVL nhập mua", "type": "table", "x": "nvl", "x_label": "Nguyên vật liệu",
+            {"title": "Top 15 NVL nhập mua", "type": "table", "x": "nvl", "x_label": "Nguyên vật liệu",
              "exclude": {"loai": ["tieu_hao"]},
              "columns": [
                  {"label": "Nhập", "column": "gia_tri_nhap", "format": "compact"},
@@ -723,7 +727,10 @@ PRESETS = {
                  {"label": "Tồn kho", "column": "ton_kho", "format": "compact"},
              ],
              "total": True, "total_label": "Total", "sort": "desc", "sort_by": "gia_tri_nhap",
-             "limit": 20, "span": 5},
+             "limit": 15, "span": 7},
+            {"title": "Top 15 nhà cung cấp theo nhập mua", "type": "bar", "horizontal": True,
+             "x": "nha_cung_cap", "y": ["gia_tri_nhap"], "where": {"loai": "nhap"},
+             "sort": "desc", "limit": 15, "legend": False, "height": 520, "span": 5},
         ],
         "sql_template": _KHO_NVL_SQL,
     },
