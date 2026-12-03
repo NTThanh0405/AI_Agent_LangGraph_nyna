@@ -11,7 +11,7 @@
 #
 # payload = {title, generated, expires, logo?: data URI, dashboards: [tab, ...]}
 # tab     = {name, title?, theme, labels, filters, kpis, charts, dataset: {columns, rows}}
-# Loại khối (charts[].type): line | bar | pie | doughnut | table | pivot | heatmap
+# Loại khối (charts[].type): line | bar | pie | doughnut | table | pivot | heatmap | waterfall
 # (xem dashboard_presets.py để biết đủ các khóa). Trình duyệt tự lọc, cộng gộp, vẽ lại khi
 # đổi bộ lọc; mỗi khối có nút tải CSV; sáng/tối theo máy; lưới 12 cột; có CSS in ấn.
 
@@ -157,24 +157,93 @@ TEMPLATE = r"""<!DOCTYPE html>
   table.heat td.rh, table.heat th:first-child { text-align: left; padding-left: 8px; padding-right: 6px; }
   .empty { margin: 0; color: var(--muted); }
   .note { margin: 8px 0 0; color: var(--muted); font-size: .75rem; }
-  /* ---- Tinh chỉnh giao diện: nền dịu, thẻ bo tròn có bóng nhẹ, bộ lọc gom một khung, KPI rõ thứ bậc ---- */
-  h1 { font-size: clamp(1.2rem, 2.2vw, 1.5rem); }
+  /* ---- Giao diện theo mẫu: viền đỏ đầu trang, tiêu đề thường, mỗi bộ lọc một ô, thẻ KPI số lớn ở giữa,
+     dưới là nhãn ± kỳ trước (viên thuốc) + "Kỳ trước X"; bảng có đầu đỏ, dòng Total nền nhạt ---- */
+  body { border-top: 3px solid var(--brand, var(--c1)); }
+  h1 { font-size: clamp(1.3rem, 2.2vw, 1.75rem); text-transform: none; letter-spacing: 0; }
+  .sub { font-weight: 400; font-size: .8rem; }
+  /* KPI luôn nằm trên MỘT hàng (số cột = số thẻ, đặt từ JS qua --kpi-n); số co theo bề rộng màn hình.
+     Chỉ màn hẹp mới xuống hàng: <= 1000px 3 thẻ / hàng, điện thoại 2 thẻ / hàng. */
+  .kpis { grid-template-columns: repeat(var(--kpi-n, 4), minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 1000px) { .kpis { grid-template-columns: repeat(var(--kpi-n3, 3), minmax(0, 1fr)); } }
+  .card .v { font-size: clamp(1.25rem, 1.75vw, 1.9rem); white-space: nowrap; }
+  .card .ft > * { min-width: 0; }
   .card, .panel { border-radius: 12px; box-shadow: 0 1px 2px rgba(16, 24, 40, .05); }
-  .card { padding: 16px 18px; border-top: 3px solid var(--brand, var(--c1)); }
-  .card .l { color: var(--muted); font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
-  .card .v { font-size: 1.9rem; margin: 2px 0 4px; }
-  .card .d { display: inline-block; padding: 2px 8px; border-radius: 999px; }
-  .card .d.good { background: color-mix(in srgb, var(--good) 12%, transparent); }
-  .card .d.bad { background: color-mix(in srgb, var(--bad) 10%, transparent); }
-  .card .d.flat { padding-left: 0; }
-  .panel { padding: 16px 18px; }
+  .card { padding: 10px 14px 12px; display: flex; flex-direction: column; min-width: 0; }
+  .card .l { color: var(--muted); font-size: .8rem; font-weight: 400; }
+  .card .v { text-align: center; margin: 2px 0 6px; }
+  .card .ft { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: auto;
+              font-size: .74rem; color: var(--muted); white-space: nowrap; }
+  .card .d { display: inline-block; margin: 0; padding: 2px 10px; border-radius: 999px; font-size: .74rem;
+             background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--ink); }
+  .card .d.good { background: color-mix(in srgb, var(--good) 13%, transparent); color: var(--good); }
+  .card .d.bad { background: color-mix(in srgb, var(--bad) 11%, transparent); color: var(--bad); }
+  .card .pv { overflow: hidden; text-overflow: ellipsis; }
+  .panel { padding: 14px 16px; }
+  h2 { font-size: 1rem; }
   .tab { border-radius: 10px; }
-  .filters { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px;
-             box-shadow: 0 1px 2px rgba(16, 24, 40, .05); gap: 4px 14px; }
-  #filterSlot .f, .f { background: transparent; border: 0; padding: 0; }
-  .f select, .f input { border-radius: 6px; background: var(--bg); }
+  .filters { gap: 10px; }
+  #filterSlot .f, .f { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px 8px;
+                       box-shadow: 0 1px 2px rgba(16, 24, 40, .05); }
+  .f select, .f input { border-radius: 4px; background: var(--panel); }
+  .f .btns { display: flex; gap: 4px; }
+  .f .btns button { font: inherit; font-size: .78rem; padding: 4px 12px; min-height: 30px; cursor: pointer;
+                    border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--ink); }
+  .f .btns button[aria-pressed="true"] { background: var(--brand, var(--c1)); border-color: var(--brand, var(--c1)); color: #fff; }
+  .f .btns button:focus-visible { outline: 2px solid var(--brand, var(--c1)); outline-offset: 1px; }
   .reset { border: 0; background: transparent; color: var(--brand, var(--c1)); font-weight: 600; padding: 6px 4px; }
+  thead th { background: var(--brand, var(--c1)); color: #fff; }
+  tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--brand, var(--c1)) 4%, var(--panel)); }
+  table.heat tbody tr td, table.pivot tbody tr td { background: none; }
+  tfoot td { background: color-mix(in srgb, var(--brand, var(--c1)) 9%, var(--panel)); }
+  /* ---- Khung vừa màn hình: dùng hết bề rộng màn lớn; khối 'frame' cao theo chiều cao màn hình để
+     KPI + 2 hàng khối nằm gọn trong 1 màn 1080p; nội dung dài cuộn trong khung, dòng Total luôn hiện ---- */
+  main { max-width: 1920px; padding: 16px clamp(12px, 1.6vw, 28px) 40px; }
+  :root { --frame-h: clamp(300px, calc((100vh - 270px) / 2), 470px); }
+  .panel.framed { height: var(--frame-h); display: flex; flex-direction: column; }
+  .panel.framed > .pb { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .panel.framed .chart { height: auto; flex: 1 1 auto; min-height: 0; }
+  .panel.framed .scroll { max-height: none; flex: 1 1 auto; min-height: 0; }
+  .panel.framed .vscroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .panel.framed .vscroll .chart { flex: none; }
+  .scroll, .vscroll { scrollbar-width: thin; }
+  tfoot td { position: sticky; bottom: 0; }
+  /* màn hẹp: .layout xếp dọc, phải giãn đúng bề rộng màn (align-items cũ = flex-start làm dòng mô tả
+     nowrap kéo cả trang rộng hơn màn hình, bị tràn ngang) */
+  /* laptop: bảng nhiều cột trong khối hẹp (5/12) bớt đệm ô để đỡ phải cuộn ngang */
+  @media (max-width: 1500px) { th, td { padding: 6px 7px; } table { font-size: .78rem; } }
+  @media (max-width: 820px) { :root { --frame-h: 360px; } .layout { align-items: stretch; } }
+  /* ---- Điện thoại ---- */
+  @media (max-width: 600px) {
+    body { font-size: 14px; }
+    main { padding: 12px 10px 28px; }
+    .top { margin-bottom: 12px; }
+    #filterSlot .filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+    #filterSlot .f:first-child { grid-column: 1 / -1; }
+    #filterSlot .f select { width: 100%; }
+    #filterSlot .f .dates input { width: auto; flex: 1 1 0; }
+    #filterSlot .reset { grid-column: 1 / -1; justify-self: end; }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .card { padding: 10px 10px 10px; }
+    .card .l { font-size: .72rem; }
+    .card .v { font-size: 1.4rem; }
+    .card .ft { font-size: .64rem; }
+    .card .d { font-size: .66rem; padding: 1px 6px; }
+    #filterSlot .f .btns { flex-wrap: wrap; }
+    #filterSlot .f:has(.btns) { grid-column: 1 / -1; }
+    .grid { gap: 12px; }
+    .panel { padding: 12px; }
+    table { font-size: .76rem; }
+    th, td { padding: 6px 8px; }
+    /* bảng nhiều cột: cột đầu (tên kho / NVL) đứng yên khi vuốt ngang */
+    tbody td:first-child, thead th:first-child, tfoot td:first-child { position: sticky; left: 0; z-index: 1; }
+    tbody td:first-child { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+    tbody tr:nth-child(odd) td:first-child { background: var(--panel); }
+    thead th:first-child, tfoot td:first-child { z-index: 2; }
+  }
   @media print {
+    .panel.framed { height: auto; }
+    .panel.framed .scroll, .panel.framed .vscroll { overflow: visible; }
     body { background: #fff; }
     .side, #filterSlot, .dl { display: none !important; }
     .card, .panel { break-inside: avoid; }
@@ -252,6 +321,7 @@ TEMPLATE = r"""<!DOCTYPE html>
           default: return compact(v);
         }
       },
+      date: function (v) { return v === null || v === undefined || v === '' ? '–' : viDate(String(v).slice(0, 10)); },
       short: function (kind, v) {
         if (!ok(v)) return '';
         switch (kind) {
@@ -433,6 +503,15 @@ TEMPLATE = r"""<!DOCTYPE html>
       var a2 = sumCol(rows, i), b2 = sumCol(rows, d._ci[denom]);
       return (a2 === null || !b2 || !DAYS) ? null : a2 * DAYS / b2;
     }
+    if (agg === 'per_day') {   // tổng ÷ số ngày đang lọc, vd. doanh thu TB mỗi ngày
+      var a3 = sumCol(rows, i);
+      return (a3 === null || !DAYS) ? null : a3 / DAYS;
+    }
+    if (agg === 'max') {       // lớn nhất, dùng được cho ngày dạng 'YYYY-MM-DD', vd. lần mua gần nhất
+      var mx = null;
+      rows.forEach(function (r) { var x = r[i]; if (x !== null && x !== undefined && x !== '' && (mx === null || x > mx)) mx = x; });
+      return mx;
+    }
     if (agg === 'avg') {
       var s = 0, n = 0;
       rows.forEach(function (r) { var x = r[i]; if (typeof x === 'number') { s += x; n++; } });
@@ -501,7 +580,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     var sortMode = c.sort || (limit && keys.length > limit ? 'desc' : null);
     if (!c.x_values && (sortMode === 'asc' || sortMode === 'desc')) {
       if (c.sort_by) sortByMetric(keys, gc, d, c.sort_by, 'sum', null, sortMode, c.null_as_zero);
-      else sortByMetric(keys, gc, d, ys[0], c.agg, c.denom, sortMode, c.null_as_zero);
+      else sortByMetric(keys, gc, d, ys[0], c.agg, (c.y_denoms && c.y_denoms[ys[0]]) || c.denom, sortMode, c.null_as_zero);
     }
     if (c.positive_only) {   // chỉ giữ nhãn có giá trị kỳ này > 0 (vd. món bán thấp nhất nhưng có doanh thu)
       keys = keys.filter(function (k) {
@@ -519,8 +598,9 @@ TEMPLATE = r"""<!DOCTYPE html>
     var keySet = new Set(keys);
     function kf(r) { var k = key(r[xi]); if (remap.has(k)) k = remap.get(k); return keySet.has(k) ? k : null; }
     function vals(g, col) {
+      var den = (c.y_denoms && c.y_denoms[col]) || c.denom;   // y_denoms: mỗi cột y một mẫu số riêng
       return keys.map(function (k) {
-        var v = metric(g.get(k), d, col, c.agg, c.denom);
+        var v = metric(g.get(k), d, col, c.agg, den);
         var dv = matchPrefix(c.x_divisor, k);      // vd. trung bình mỗi giờ: chia số giờ của khung
         return (v !== null && dv) ? v / dv : v;
       });
@@ -540,13 +620,16 @@ TEMPLATE = r"""<!DOCTYPE html>
         names = names.slice(0, sLimit - 1);
         buckets.set(OTHER, rest);
       }
-      names.sort(function (a, b) { return (seriesRank(tc, a) - seriesRank(tc, b)) || a.localeCompare(b, 'vi', { numeric: true }); });
+      // thứ tự nhóm: theo colors của khối nếu có (vd. Grab, Shopee, Xanh SM), không thì theo theme
+      var rankBy = c.colors ? { series: c.colors } : tc;
+      names.sort(function (a, b) { return (seriesRank(rankBy, a) - seriesRank(rankBy, b)) || a.localeCompare(b, 'vi', { numeric: true }); });
       if (buckets.has(OTHER)) names.push(OTHER);
       // compare_series: mỗi nhóm thêm đường so sánh (cùng màu, nét đứt) cho từng kỳ khai báo
       var cmpS2 = (c.compare_series || []).filter(function (cs) { return cs.ky === 'truoc' || (f.ex && f.ex[cs.ky]); });
       var cbRows = function (rows, n) { return rows.filter(function (r) { return key(r[cb]) === n; }); };
       names.forEach(function (n, j) {
-        var col0 = n === OTHER ? tc.prev : seriesColor(tc, n, j);
+        var own = matchPrefix(c.colors, n);   // colors: màu riêng của khối theo tiền tố tên nhóm
+        var col0 = n === OTHER ? tc.prev : (own ? pick(own) : seriesColor(tc, n, j));
         series.push({ name: n, values: vals(groupBy(buckets.get(n), kf), ys[0]), color: col0 });
         if (n === OTHER) return;
         cmpS2.forEach(function (cs) {
@@ -576,7 +659,10 @@ TEMPLATE = r"""<!DOCTYPE html>
     var mode = c.x_format === 'weekday' ? (keys.length <= 7 ? 'weekday' : 'date') : c.x_format;
     return {
       keys: keys,
-      labels: keys.map(function (k) { return (mode === 'date' || mode === 'weekday') && k !== OTHER ? dateLabel(k, mode) : k; }),
+      labels: keys.map(function (k) {
+        if (mode === 'hour') { var hh = parseInt(k, 10); return isFinite(hh) ? String(hh) : k; }   // '08:00' -> '8'
+        return (mode === 'date' || mode === 'weekday') && k !== OTHER ? dateLabel(k, mode) : k;
+      }),
       series: series,
       stacked: c.stacked !== undefined ? !!c.stacked : (!!c.color_by && c.type === 'bar'),
       xName: c.x_label || colLabel(d, null, c.x),
@@ -589,7 +675,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     if (!ok(a) || !ok(b) || b === 0) return { t: '–', num: true, cls: 'flat' };
     var dl = (a - b) / Math.abs(b);
     if (Math.abs(dl) < 0.0005) return { t: F.pct(0), num: true, cls: 'flat' };
-    return { t: (dl > 0 ? '▲ ' : '▼ ') + F.pct(dl), num: true, cls: ((dl > 0) !== !!down) ? 'good' : 'bad' };
+    return { t: (dl > 0 ? '+' : '-') + F.pct(dl), num: true, cls: ((dl > 0) !== !!down) ? 'good' : 'bad' };
   }
   function computeTable(c, d, f0, F) {
     var f = scoped(c, f0, d);
@@ -642,7 +728,10 @@ TEMPLATE = r"""<!DOCTYPE html>
         }
         var a = mval(cur, s);
         if (s.share) { var t = mval(f.cur, s); a = (a !== null && t) ? a / t : null; }
-        if (!onlyDelta(s)) { cells.push({ t: F.full(s.share ? (s.format || 'percent') : s.format, a), num: true }); raw.push(a); }
+        if (!onlyDelta(s)) {
+          cells.push({ t: s.format === 'date' ? F.date(a) : F.full(s.share ? (s.format || 'percent') : s.format, a), num: true });
+          raw.push(a);
+        }
         if (hasDelta(s)) {
           var b = mval(prev, s);
           cells.push(deltaCell(F, a, b, s.good_when === 'down'));
@@ -807,12 +896,41 @@ TEMPLATE = r"""<!DOCTYPE html>
   var labelPlugin = {
     id: 'valueLabels',
     afterDatasetsDraw: function (chart, args, o) {
-      if (!o || !o.show) return;
+      if (!o || !(o.show || o.pie)) return;
       var ctx = chart.ctx, hz = chart.options.indexAxis === 'y', F = fmtFor(o.style);
       ctx.save();
-      ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
-      function drawAt(pt, v, box) {
-        var t = F.short(o.kind, v);
+      ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+      if (o.pie) {   // tròn / vành khuyên: ghi % ngay ngoài từng lát (lát < 2% bỏ qua cho đỡ rối)
+        var ds0 = chart.data.datasets[0], meta0 = chart.getDatasetMeta(0);
+        var tot = (ds0.data || []).reduce(function (a, b) { return a + (typeof b === 'number' && b > 0 ? b : 0); }, 0);
+        ctx.fillStyle = o.color; ctx.textBaseline = 'middle';
+        meta0.data.forEach(function (arc, i) {
+          var v = ds0.data[i];
+          if (!tot || typeof v !== 'number' || v / tot < 0.02 || !chart.getDataVisibility(i)) return;
+          var p = arc.getProps(['x', 'y', 'startAngle', 'endAngle', 'outerRadius'], true);
+          var ang = (p.startAngle + p.endAngle) / 2, r = p.outerRadius + 10;
+          var x = p.x + Math.cos(ang) * r, y = p.y + Math.sin(ang) * r;
+          ctx.textAlign = Math.cos(ang) >= 0 ? 'left' : 'right';
+          ctx.fillText(F.full('percent', v / tot), x, y);
+        });
+        ctx.restore();
+        return;
+      }
+      // peaks: chỉ ghi số ở hai đầu và các đỉnh / đáy (lớn hoặc nhỏ nhất trong ±3 cột), cho cột dày như 24 giờ
+      function isPeak(arr, i) {
+        var v = arr[i];
+        if (typeof v !== 'number' || !v) return false;
+        if (i === 0 || i === arr.length - 1) return true;
+        var hi = true, lo = true;
+        for (var j = Math.max(0, i - 3); j <= Math.min(arr.length - 1, i + 3); j++) {
+          if (j === i || typeof arr[j] !== 'number') continue;
+          if (arr[j] > v) hi = false;
+          if (arr[j] < v) lo = false;
+        }
+        return hi || lo;
+      }
+      function drawAt(pt, v, box, kd) {
+        var t = F.short(kd || o.kind, v);
         if (!t) return;
         if (box) {   // nhãn có nền (đường vẽ trên cột): đặt dưới điểm, nền nhạt để không chìm vào cột
           var w = ctx.measureText(t).width + 8, h = 15, x0 = pt.x - w / 2, y0 = pt.y + 6;
@@ -844,9 +962,10 @@ TEMPLATE = r"""<!DOCTYPE html>
           if (meta.hidden || ds.noLabel) return;
           ctx.fillStyle = ds.labelColor || o.color;
           meta.data.forEach(function (pt, i) {
-            var v = ds.data[i];
+            var v = ds.wfValues ? ds.wfValues[i] : ds.data[i];   // thác nước: ghi số của bước, không phải [đầu, cuối]
             if (v === null || v === undefined || v === 0) return;
-            drawAt(pt, v, ds.labelBox);
+            if (o.peaks && !isPeak(ds.data, i)) return;
+            drawAt(pt, v, ds.labelBox, ds.labelKind);
           });
         });
       }
@@ -858,37 +977,54 @@ TEMPLATE = r"""<!DOCTYPE html>
     var F = fmtFor(style);
     var isPie = c.type === 'pie' || c.type === 'doughnut';
     var hz = !!c.horizontal && c.type === 'bar';
-    var wrap = el('div', 'chart');
-    if (hz) wrap.style.height = Math.max(c.height || 240, m.labels.length * (m.series.length > 1 ? 30 : 24) + 60) + 'px';
-    else if (c.height) wrap.style.height = c.height + 'px';
+    var wrap = el('div', 'chart'), outer = wrap, rowH = m.series.length > 1 ? 30 : (c.frame ? 26 : 24);
+    if (hz && c.frame) {   // cột ngang trong khung: canvas cao theo số dòng, khung tự cuộn dọc
+      outer = el('div', 'vscroll'); outer.appendChild(wrap);
+      wrap.style.height = (m.labels.length * rowH + 16) + 'px';
+    } else if (hz) wrap.style.height = Math.max(c.height || 240, m.labels.length * rowH + 60) + 'px';
+    else if (c.height && !c.frame) wrap.style.height = c.height + 'px';
     var canvas = el('canvas');
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', c.title);
     wrap.appendChild(canvas);
-    host.appendChild(wrap);
+    host.appendChild(outer);
 
     var ink = cssv('--ink'), muted = cssv('--muted'), panel = cssv('--panel'), line = cssv('--line');
     var kind = m.format;
     var labelled = m.series.filter(function (s) { return !(c.type === 'bar' && s.prev); }).length;
     var points = m.stacked ? m.labels.length : m.labels.length * labelled;
     var showLabels = !isPie && (c.labels !== undefined ? !!c.labels : points <= 40);
+    function onY2(s) { return !isPie && !hz && !!s.col && (c.y2 || []).indexOf(s.col) >= 0; }
+    function y2Scales(xAxis, yAxis) {
+      if (!(c.y2 || []).length) return { x: xAxis, y: yAxis };
+      var k2 = c.y2_format || 'number';
+      return { x: xAxis, y: yAxis,
+        y1: { position: 'right', beginAtZero: true, grace: '10%', border: { display: false }, grid: { display: false },
+              ticks: { color: muted, padding: 6, callback: function (v) { return F.axis(k2, v); } } } };
+    }
     var datasets = m.series.map(function (s) {
       if (isPie) {
         return { label: s.name, data: s.values,
-          backgroundColor: m.keys.map(function (k, i) { return k === OTHER ? tc.prev : paletteAt(tc, i); }),
-          borderColor: panel, borderWidth: 2 };
+          backgroundColor: m.keys.map(function (k, i) {
+            var own = matchPrefix(c.colors, k);
+            return k === OTHER ? tc.prev : (own ? pick(own) : paletteAt(tc, i));
+          }),
+          borderColor: panel, borderWidth: 2, radius: c.labels !== false ? '80%' : '100%' };   // chừa chỗ cho nhãn % ngoài vòng
       }
       // line_y: cột y vẽ thành đường trên biểu đồ cột (biểu đồ kết hợp), đường nằm trên cột
       var asLine = c.type === 'bar' && !hz && (c.line_y || []).indexOf(s.col) >= 0;
+      // y2: cột y này vẽ theo trục phải riêng (vd. số đơn cạnh doanh thu), định dạng y2_format
       if (c.type === 'line' || asLine) {
         var ds = { label: s.name, data: s.values, borderColor: s.color, backgroundColor: s.color,
           tension: 0.25, cubicInterpolationMode: 'monotone', spanGaps: true,
           borderWidth: s.dash ? 1.5 : 2, pointRadius: s.dash ? 0 : (m.labels.length > 45 ? 0 : 3),
           borderDash: s.dash || (s.prev ? [5, 4] : []), labelColor: s.prev ? muted : ink, noLabel: !!s.dash };
         if (asLine) { ds.type = 'line'; ds.order = 0; ds.labelColor = s.color; ds.labelBox = hexAlpha(panel, 0.88); }
+        if (onY2(s)) { ds.yAxisID = 'y1'; ds.labelKind = c.y2_format || 'number'; }
         return ds;
       }
       return { order: 1, label: s.name, data: s.values, backgroundColor: s.color, borderRadius: 1,
+        yAxisID: onY2(s) ? 'y1' : 'y', labelKind: onY2(s) ? (c.y2_format || 'number') : undefined,
         maxBarThickness: hz ? 14 : 34, categoryPercentage: 0.75, barPercentage: 0.9,
         noLabel: !!s.prev, labelColor: ink };
     });
@@ -896,6 +1032,10 @@ TEMPLATE = r"""<!DOCTYPE html>
     // để không bị cắt mất đầu chữ khi biểu đồ hẹp.
     function truncLabel(v) {
       var l = String(this.getLabelForValue(v));
+      if (c.frame) {   // số ký tự theo bề rộng biểu đồ: màn rộng 30, điện thoại ~20
+        var mx = Math.max(12, Math.min(30, Math.floor(this.chart.width * 0.4 / 6.6)));
+        return l.length > mx ? l.slice(0, mx - 1) + '…' : l;
+      }
       if (l.length <= 16) return l;
       var lines = [], cur = '';
       l.split(' ').forEach(function (w) {
@@ -949,12 +1089,14 @@ TEMPLATE = r"""<!DOCTYPE html>
     var options = {
       indexAxis: hz ? 'y' : 'x',
       responsive: true, maintainAspectRatio: false, animation: false,
-      layout: { padding: { top: hz ? 2 : 16, right: hz && showLabels ? 48 : (c.type === 'line' ? 22 : 8), left: c.type === 'line' ? 6 : 0 } },
+      devicePixelRatio: Math.max(2, window.devicePixelRatio || 1),
+      layout: { padding: isPie ? { top: 6, bottom: 6, left: 24, right: 24 } : { top: hz ? 2 : 16, right: hz && showLabels ? 48 : (c.type === 'line' ? 22 : 8), left: c.type === 'line' ? 6 : 0 } },
       plugins: {
-        valueLabels: { show: showLabels, color: ink, kind: kind || 'compact', stacked: m.stacked, style: style },
+        valueLabels: { show: showLabels, color: ink, kind: kind || 'compact', stacked: m.stacked, style: style,
+                       peaks: c.labels === 'peaks', pie: isPie && c.labels !== false },
         legend: {
           display: c.legend !== undefined ? !!c.legend : (isPie || m.series.length > 1),
-          position: isPie ? 'bottom' : 'top', align: isPie ? 'center' : 'end',
+          position: c.legend_position || (isPie ? 'bottom' : 'top'), align: isPie ? 'center' : 'end',
           labels: { color: ink, usePointStyle: true, pointStyle: 'circle', boxWidth: 7, boxHeight: 7, font: { size: 11 } }
         },
         tooltip: { callbacks: { label: function (ctx) {
@@ -963,10 +1105,11 @@ TEMPLATE = r"""<!DOCTYPE html>
             return ctx.label + ': ' + F.full(kind || 'number', ctx.parsed) + (tot ? ' (' + F.pct(ctx.parsed / tot) + ')' : '');
           }
           var v = hz ? ctx.parsed.x : ctx.parsed.y;
-          return ctx.dataset.label + ': ' + F.full(kind && kind !== 'compact' ? kind : 'number', v);
+          var kk = ctx.dataset.labelKind || kind;
+          return ctx.dataset.label + ': ' + F.full(kk && kk !== 'compact' ? kk : 'number', v);
         } } }
       },
-      scales: isPie ? {} : (hz ? { x: valAxis, y: catAxis } : { x: catAxis, y: valAxis })
+      scales: isPie ? {} : (hz ? { x: valAxis, y: catAxis } : y2Scales(catAxis, valAxis))
     };
     // Dò điểm theo trục danh mục: cột ngang (indexAxis 'y') phải dò theo trục dọc, nếu không
     // tooltip không bám đúng hàng đang rê chuột.
@@ -979,6 +1122,68 @@ TEMPLATE = r"""<!DOCTYPE html>
     return new Chart(canvas, { type: c.type, data: { labels: m.labels, datasets: datasets }, plugins: [labelPlugin], options: options });
   }
 
+  // ---------- thác nước: steps [{label, column, agg?, denom?, minus?, total?}] ----------
+  // total: cột đứng từ 0 (vd. Gộp, Thuần); còn lại là bước cộng / trừ (minus) nối tiếp nhau.
+  function computeWaterfall(c, d, f0) {
+    var f = scoped(c, f0, d), run = 0, out = { labels: [], bars: [], vals: [], kinds: [], any: f.cur.length > 0 };
+    c.steps.forEach(function (s, i) {
+      var v = metric(f.cur, d, s.column, s.agg, s.denom);
+      if (!ok(v)) v = 0;
+      if (s.total) {
+        out.bars.push([0, v]); out.vals.push(v); run = v;
+        out.kinds.push(i === c.steps.length - 1 ? 'end' : 'start');
+      } else {
+        var dv = s.minus ? -v : v;
+        out.bars.push([Math.min(run, run + dv), Math.max(run, run + dv)]); out.vals.push(dv); run += dv;
+        out.kinds.push(dv < 0 ? 'down' : 'up');
+      }
+      out.labels.push(s.label);
+    });
+    return out;
+  }
+  function buildWaterfall(c, w, tc, host, style) {
+    var F = fmtFor(style), kind = c.format || 'compact';
+    var wrap = el('div', 'chart');
+    if (c.height && !c.frame) wrap.style.height = c.height + 'px';
+    var canvas = el('canvas');
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', c.title);
+    wrap.appendChild(canvas);
+    host.appendChild(wrap);
+    var ink = cssv('--ink'), muted = cssv('--muted'), sc = c.step_colors || {};
+    var colors = { start: pick(sc.start) || tc.brand, end: pick(sc.end) || tc.brand,
+                   down: pick(sc.down) || hexAlpha(tc.brand, 0.35), up: pick(sc.up) || cssv('--good') };
+    return new Chart(canvas, {
+      type: 'bar',
+      data: { labels: w.labels, datasets: [{ label: c.title, data: w.bars, wfValues: w.vals, labelColor: ink,
+        backgroundColor: w.kinds.map(function (k) { return colors[k]; }), borderRadius: 1,
+        maxBarThickness: 64, categoryPercentage: 0.85, barPercentage: 0.9 }] },
+      plugins: [labelPlugin],
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        devicePixelRatio: Math.max(2, window.devicePixelRatio || 1),
+        layout: { padding: { top: 18, right: 6 } },
+        plugins: {
+          valueLabels: { show: true, color: ink, kind: kind, style: style },
+          legend: { display: false },
+          tooltip: { callbacks: { label: function (ctx) {
+            return ctx.label + ': ' + F.full(kind !== 'compact' ? kind : 'number', w.vals[ctx.dataIndex]);
+          } } }
+        },
+        scales: {
+          // luôn hiện đủ tên bước (ít bước), tên dài xuống 2 dòng: 'Giảm giá' / 'hóa đơn'
+          x: { grid: { display: false }, ticks: { color: muted, maxRotation: 0, autoSkip: false, font: { size: 11 },
+               callback: function (v) {
+                 var l = String(this.getLabelForValue(v)), sp = l.indexOf(' ', 6);
+                 return l.length > 9 && sp > 0 ? [l.slice(0, sp), l.slice(sp + 1)] : l;
+               } } },
+          y: { beginAtZero: true, grace: '8%', grid: { display: false }, border: { display: false },
+               ticks: { color: muted, padding: 6, callback: function (v) { return F.axis(kind, v); } } }
+        }
+      }
+    });
+  }
+
   function hasData(m) {
     return m.labels.length > 0 && m.series.some(function (s) {
       return s.values.some(function (v) { return v !== null; });
@@ -989,34 +1194,36 @@ TEMPLATE = r"""<!DOCTYPE html>
     var d = view.d, box = view.kpiBox, F = view.F;
     box.textContent = '';
     box.hidden = d.kpis.length === 0;
+    box.style.setProperty('--kpi-n', String(Math.max(1, d.kpis.length)));
+    box.style.setProperty('--kpi-n3', String(Math.max(1, Math.min(3, d.kpis.length))));
     var hasPrev = d._ci.ky !== undefined;
     d.kpis.forEach(function (k) {
       var cv = metric(f.cur, d, k.column, k.agg, k.denom);
       var card = el('div', 'card');
       card.appendChild(el('div', 'l', k.label));
       card.appendChild(el('div', 'v', F.full(k.format, cv)));
+      var tip = k.hint ? [k.hint] : [];
       if (hasPrev) {
+        // Dưới số chính: viên ± so với kỳ trước (tỉ lệ thì so bằng điểm) + "Kỳ trước <số>"
         var pv = metric(f.prev, d, k.column, k.agg, k.denom);
-        var ln = el('div', 'd flat');
-        if (cv === null || pv === null || (pv === 0 && k.format !== 'percent' && k.format !== 'percent2')) {
-          ln.textContent = 'Không có số liệu kỳ trước';
+        var ft = el('div', 'ft'), ln = el('span', 'd');
+        var isPct = k.format === 'percent' || k.format === 'percent2';
+        if (cv === null || pv === null || (pv === 0 && !isPct)) {
+          ft.appendChild(el('span', 'pv', 'Không có số liệu kỳ trước'));
         } else {
-          var isPct = k.format === 'percent' || k.format === 'percent2';    // tỉ lệ: so bằng điểm %
           var dl = isPct ? cv - pv : (cv - pv) / Math.abs(pv);
-          if (Math.abs(dl) < 0.0005) {
-            ln.textContent = isPct ? 'Không đổi so với kỳ trước' : F.pct(0) + ' so với kỳ trước';
-          } else {
-            if (k.good_when !== 'neutral') {
-              var good = (dl > 0) === (k.good_when !== 'down');
-              ln.className = 'd ' + (good ? 'good' : 'bad');
-            }
-            ln.textContent = (dl > 0 ? '▲ ' : '▼ ') + F.pct(dl).replace('%', isPct ? ' điểm %' : '%') + ' so với kỳ trước';
+          if (Math.abs(dl) < 0.0005) ln.textContent = isPct ? '0 điểm' : F.pct(0);
+          else {
+            if (k.good_when !== 'neutral') ln.className = 'd ' + (((dl > 0) === (k.good_when !== 'down')) ? 'good' : 'bad');
+            ln.textContent = (dl > 0 ? '▲ ' : '▼ ') + (isPct ? F.pct(dl).replace('%', ' điểm') : F.pct(dl));
           }
-          card.title = 'Kỳ trước: ' + F.full(k.format, pv);
+          ft.appendChild(ln);
+          ft.appendChild(el('span', 'pv', 'Kỳ trước ' + F.full(k.format, pv)));
+          tip.push('Kỳ trước: ' + F.full(k.format, pv));
         }
-        card.appendChild(ln);
+        card.appendChild(ft);
       }
-      if (k.hint) card.appendChild(el('div', 'h', k.hint));
+      if (tip.length) card.title = tip.join(' · ');
       box.appendChild(card);
     });
   }
@@ -1032,8 +1239,9 @@ TEMPLATE = r"""<!DOCTYPE html>
         parts.push(view.st[f.column] ? view.st[f.column] : 'Tất cả ' + f.label.toLowerCase());
       }
     });
-    view.sub.textContent = parts.join(' · ');
-    view.sub.title = view.sub.textContent;
+    // Dòng dưới tiêu đề: mô tả của trang (subtitle) nếu có, rê chuột xem bộ lọc đang chọn
+    view.sub.textContent = d.subtitle || parts.join(' · ');
+    view.sub.title = parts.join(' · ');
   }
 
   // ---------- CSV ----------
@@ -1060,7 +1268,8 @@ TEMPLATE = r"""<!DOCTYPE html>
       panel.style.setProperty('--span', String(Math.min(12, Math.max(1, c.span || 6))));
       var head = el('div', 'ph');
       head.appendChild(el('h2', '', c.title));
-      var p = { c: c, body: el('div'), csv: null, chart: null };
+      if (c.frame) panel.classList.add('framed');
+      var p = { c: c, body: el('div', 'pb'), csv: null, chart: null };
       panel.appendChild(head); panel.appendChild(p.body);
       view.grid.appendChild(panel);
       return p;
@@ -1081,6 +1290,16 @@ TEMPLATE = r"""<!DOCTYPE html>
           if (!t.body.length) { p.body.appendChild(el('p', 'empty', 'Không có dữ liệu cho mục này.')); return; }
           p.body.appendChild(renderGrid(t.head, t.body, t.foot, c.type === 'table' ? '' : c.type === 'pivot' ? 'pivot' : 'heat'));
           if (t.note) p.body.appendChild(el('p', 'note', t.note));
+          return;
+        }
+        if (c.type === 'waterfall') {
+          var w = computeWaterfall(c, d, f);
+          m = { keys: w.labels, labels: w.labels, series: [{ name: 'Giá trị', values: w.vals }],
+                xName: c.x_label || 'Bước', format: c.format || null };
+          p.csv = modelCsv(m);
+          if (!w.any) { p.body.appendChild(el('p', 'empty', 'Không có dữ liệu cho mục này.')); return; }
+          if (typeof Chart === 'undefined') { p.body.appendChild(modelAsTable(m, F)); return; }
+          p.chart = buildWaterfall(c, w, tc, p.body, view.style);
           return;
         }
         m = compute(c, d, f, tc);
@@ -1142,6 +1361,30 @@ TEMPLATE = r"""<!DOCTYPE html>
         wrap.appendChild(from); wrap.appendChild(to);
         box.appendChild(wrap);
         view.resets.push(function () { from.value = lo || ''; to.value = hi || ''; });
+      } else if (f.type === 'buttons') {
+        // Nút chọn (như slicer): bấm để chọn một giá trị, bấm lại nút đang chọn để bỏ chọn (= tất cả)
+        var btns = el('div', 'btns'), list = [];
+        btns.setAttribute('role', 'group');
+        btns.setAttribute('aria-label', f.label);
+        var bvals = Array.from(new Set(d.dataset.rows
+          .filter(function (r) { return !isEmpty(r[ci]); })
+          .map(function (r) { return key(r[ci]); })));
+        if (f.values) bvals = f.values.map(String).filter(function (x) { return bvals.indexOf(x) >= 0; });
+        else bvals.sort(function (a, b) { return a.localeCompare(b, 'vi', { numeric: true }); });
+        bvals.forEach(function (x) {
+          var b = el('button', '', x);
+          b.type = 'button';
+          b.setAttribute('aria-pressed', 'false');
+          b.addEventListener('click', function () {
+            var on = view.st[f.column] === x ? '' : x;
+            view.st[f.column] = on;
+            list.forEach(function (o) { o.setAttribute('aria-pressed', o.textContent === on ? 'true' : 'false'); });
+            refresh(view);
+          });
+          list.push(b); btns.appendChild(b);
+        });
+        box.appendChild(btns);
+        view.resets.push(function () { list.forEach(function (o) { o.setAttribute('aria-pressed', 'false'); }); });
       } else {
         var sel = el('select');
         sel.setAttribute('aria-label', f.label);
@@ -1189,6 +1432,8 @@ TEMPLATE = r"""<!DOCTYPE html>
     d.charts.forEach(function (c) {
       (c.y || []).forEach(add); add(c.denom); add(c.x_order); add(c.row_order); add(c.sort_by);
       (c.columns || []).forEach(addSpec); (c.values || []).forEach(addSpec); addSpec(c.value);
+      (c.steps || []).forEach(addSpec);
+      Object.keys(c.y_denoms || {}).forEach(function (k) { add(c.y_denoms[k]); });
     });
     if (idx.size) {
       d.dataset.rows.forEach(function (r) {
