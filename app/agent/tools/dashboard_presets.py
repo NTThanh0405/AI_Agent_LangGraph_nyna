@@ -50,8 +50,8 @@ THEMES = {
     },
     "nyna": {
         "brand": ["#C8202B", "#E5535C"],
-        "prev": ["#A6A6A6", "#7D8A84"],
-        "title": ["#C8202B", "#E5535C"],
+        "prev": ["#F0A3A8", "#9C5A5E"],
+        "title": None,
         "heat": ["#C8202B", "#E5535C"],
         "number_style": "en",
         # Khớp theo tiền tố của giá trị cột color_by
@@ -86,6 +86,12 @@ COLUMN_LABELS = {
     "kho": "Kho", "nhom_nvl": "Nhóm NVL", "nha_cung_cap": "Nhà cung cấp", "nvl": "Nguyên vật liệu",
     "gia_tri_nhap": "Nhập mua", "sl_nhap": "SL nhập (ĐV chính)", "tieu_hao_dm": "Tiêu hao định mức",
     "gia_tri_huy": "Giá trị hủy", "ton_kho": "Tồn kho", "ton_am": "NVL tồn âm",
+    "kenh_ban": "Kênh bán", "phuong_thuc": "Phương thức thanh toán", "so_tien_tt": "Số tiền",
+    "dt_gop": "Doanh thu gộp", "gg_mon": "Giảm giá món", "gg_hd": "Giảm giá hóa đơn", "gg_khac": "Khác",
+    "so_hd_tong": "Hóa đơn (gồm hủy)", "so_hd_huy": "Hóa đơn hủy",
+    "hoa_hong": "Hoa hồng", "thuc_nhan": "Thực nhận", "doanh_thu_tong": "Tổng doanh thu",
+    "so_khach_quay_lai": "Khách quay lại", "so_don_vl": "Đơn vãng lai", "doanh_thu_vl": "Doanh thu vãng lai",
+    "khach_hang": "Khách hàng", "doanh_thu_kh": "Doanh thu", "so_don_kh": "Hóa đơn", "ngay_gan_nhat": "Gần nhất",
 }
 
 # --------------------------------------------------------------------------------------
@@ -144,36 +150,113 @@ ORDER BY 2"""
 NEN_TANG_SOURCE_IDS = ("10000232", "10000169", "SOURCE-KAQK")
 _NEN_TANG_IN = ", ".join("'" + s.replace("'", "''") + "'" for s in NEN_TANG_SOURCE_IDS)
 
+# Kênh bán (bộ lọc trang Doanh thu): nền tảng giao hàng = NEN_TANG_SOURCE_IDS; các nguồn dưới đây = "Dịch vụ
+# khác" (khớp source_id hoặc source_name của dwh.v_channel); còn lại = "Tại cửa hàng".
+# CẦN ĐỐI CHIẾU với: SELECT source_id, channel, source_name FROM dwh.v_channel.
+DICH_VU_KHAC_SOURCES = ("APP_BRAND_4A8I",)
+_DVK_IN = ", ".join("'" + s.replace("'", "''") + "'" for s in DICH_VU_KHAC_SOURCES)
+
 # Trang Nền tảng: kỳ này + kỳ trước (cùng độ dài, liền trước). Mỗi dòng bán gắn vào kỳ qua bảng độ lùi o:
 # ngay_qd = ngày bán + độ lùi phải rơi vào kỳ này (kỳ trước dịch tới n ngày để khớp từng ngày).
+# Hai loại dòng (cột loai):
+#   'nt'   bill của nền tảng giao hàng theo ngày × giờ × cửa hàng × nền tảng: doanh thu, đơn, hoa hồng
+#          (fact_sales.commission_amount), thực nhận = doanh thu − hoa hồng;
+#   'tong' doanh thu MỌI kênh theo ngày × cửa hàng (nen_tang để trống) -> tỷ trọng trên tổng doanh thu.
 _NEN_TANG_SQL = "WITH " + _PERIOD_CTE + """,
 o AS (
   SELECT * FROM (VALUES ('nay', 0), ('truoc', __N__)) v(ky, lui)
 ),
 b AS (
-  SELECT s.store_key, s.channel_key, s.tran_date, s.final_amount
+  SELECT s.store_key, s.tran_date, s.final_amount, COALESCE(s.commission_amount, 0) AS hoa_hong,
+         EXTRACT(HOUR FROM s.tran_ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS h,
+         ch.source_id IN (__NEN_TANG_IN__) AS la_nt,
+         COALESCE(NULLIF(ch.source_name, ''), NULLIF(ch.channel, ''), ch.source_id) AS nen_tang
   FROM dwh.fact_sales s CROSS JOIN r
+  JOIN dwh.v_channel ch ON ch.channel_key = s.channel_key
   WHERE NOT s.is_deleted
     AND s.tran_date BETWEEN r.p_from AND r.d_to
-    AND s.channel_key IN (SELECT channel_key FROM dwh.v_channel
-                          WHERE source_id IN (__NEN_TANG_IN__))
+),
+x AS (
+  SELECT o.ky, b.tran_date + o.lui AS ngay_qd, st.store_name AS cua_hang,
+         COALESCE(NULLIF(st.pos_city_name, ''), 'Chưa rõ') AS khu_vuc,
+         CASE WHEN b.h IS NULL THEN 'Không rõ' ELSE lpad(b.h::text, 2, '0') || ':00' END AS gio,
+         b.nen_tang, b.la_nt, b.final_amount, b.hoa_hong
+  FROM b
+  CROSS JOIN r
+  JOIN o ON b.tran_date + o.lui BETWEEN r.d_from AND r.d_to
+  JOIN dwh.dim_store st ON st.store_key = b.store_key
 )
-SELECT
-  o.ky,
-  b.tran_date + o.lui AS ngay_qd,
-  st.store_name AS cua_hang,
-  CASE WHEN ch.channel_key = -1 THEN 'Không xác định'
-       ELSE COALESCE(NULLIF(ch.source_name, ''), NULLIF(ch.channel, ''), ch.source_id) END AS nen_tang,
-  COALESCE(NULLIF(st.pos_city_name, ''), 'Chưa rõ') AS khu_vuc,
-  SUM(b.final_amount) AS doanh_thu,
-  COUNT(*) AS so_don
-FROM b
-CROSS JOIN r
-JOIN o ON b.tran_date + o.lui BETWEEN r.d_from AND r.d_to
-JOIN dwh.dim_store st ON st.store_key = b.store_key
-JOIN dwh.v_channel ch ON ch.channel_key = b.channel_key
-GROUP BY 1, 2, 3, 4, 5
-ORDER BY 2""".replace("__NEN_TANG_IN__", _NEN_TANG_IN)
+SELECT 'nt'::text AS loai, x.ky, x.ngay_qd, x.cua_hang, x.nen_tang, x.khu_vuc, x.gio,
+       SUM(x.final_amount) AS doanh_thu,
+       COUNT(*) AS so_don,
+       SUM(x.hoa_hong) AS hoa_hong,
+       SUM(x.final_amount - x.hoa_hong) AS thuc_nhan,
+       NULL::numeric AS doanh_thu_tong
+FROM x
+WHERE x.la_nt
+GROUP BY 1, 2, 3, 4, 5, 6, 7
+UNION ALL
+SELECT 'tong'::text, x.ky, x.ngay_qd, x.cua_hang, NULL::text, x.khu_vuc, NULL::text,
+       NULL, NULL, NULL, NULL, SUM(x.final_amount)
+FROM x
+GROUP BY 1, 2, 3, 4, 5, 6, 7
+ORDER BY 3""".replace("__NEN_TANG_IN__", _NEN_TANG_IN)
+
+# Trang Doanh thu. Hai loại dòng (cột loai):
+#   'hd' bill theo ngày × giờ × cửa hàng × kênh bán. Bill hợp lệ (NOT is_deleted) cho doanh thu, số hóa đơn,
+#        doanh thu gộp và giảm giá; so_hd_tong / so_hd_huy đếm CẢ bill đã xóa (is_deleted) để ra tỷ lệ hủy.
+#        Gộp = amount_org; giảm giá món = amount_discount_price + amount_discount_detail; giảm giá hóa đơn =
+#        amount_discount_extra; Khác = gộp − 2 khoản giảm − doanh thu thuần (phí dịch vụ, coupon, làm tròn...)
+#        để thác nước luôn khớp số. CẦN ĐỐI CHIẾU ý nghĩa các cột giảm giá với iPOS.
+#   'tt' số tiền theo phương thức thanh toán (fact_sale_payments.payment_method) của bill hợp lệ.
+_DOANH_THU_SQL = "WITH " + _PERIOD_CTE + """,
+b AS (
+  SELECT s.sale_key, s.store_key, s.channel_key, s.tran_date, s.is_deleted, s.final_amount,
+         COALESCE(s.amount_org, s.final_amount) AS gop,
+         COALESCE(s.amount_discount_price, 0) + COALESCE(s.amount_discount_detail, 0) AS gg_mon,
+         COALESCE(s.amount_discount_extra, 0) AS gg_hd,
+         EXTRACT(HOUR FROM s.tran_ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS h
+  FROM dwh.fact_sales s CROSS JOIN r
+  WHERE s.tran_date BETWEEN r.p_from AND r.d_to
+),
+k AS (
+  SELECT b.*,
+         CASE WHEN b.tran_date >= r.d_from THEN 'nay' ELSE 'truoc' END AS ky,
+         CASE WHEN b.tran_date >= r.d_from THEN b.tran_date ELSE b.tran_date + r.n END AS ngay_qd,
+         st.store_name AS cua_hang,
+         CASE WHEN ch.source_id IN (__NEN_TANG_IN__) THEN 'Nền tảng giao hàng'
+              WHEN ch.source_id IN (__DVK_IN__) OR ch.source_name IN (__DVK_IN__) THEN 'Dịch vụ khác'
+              ELSE 'Tại cửa hàng' END AS kenh_ban
+  FROM b
+  CROSS JOIN r
+  JOIN dwh.dim_store st ON st.store_key = b.store_key
+  JOIN dwh.v_channel ch ON ch.channel_key = b.channel_key
+)
+SELECT 'hd'::text AS loai, k.ky, k.ngay_qd,
+       CASE WHEN k.h IS NULL THEN 'Không rõ' ELSE lpad(k.h::text, 2, '0') || ':00' END AS gio,
+       k.cua_hang, k.kenh_ban, NULL::text AS phuong_thuc,
+       SUM(k.final_amount) FILTER (WHERE NOT k.is_deleted) AS doanh_thu,
+       COUNT(*) FILTER (WHERE NOT k.is_deleted) AS so_don,
+       SUM(k.gop) FILTER (WHERE NOT k.is_deleted) AS dt_gop,
+       SUM(k.gg_mon) FILTER (WHERE NOT k.is_deleted) AS gg_mon,
+       SUM(k.gg_hd) FILTER (WHERE NOT k.is_deleted) AS gg_hd,
+       SUM(k.gg_mon + k.gg_hd) FILTER (WHERE NOT k.is_deleted) AS giam_gia,
+       SUM(k.gop - k.gg_mon - k.gg_hd - k.final_amount) FILTER (WHERE NOT k.is_deleted) AS gg_khac,
+       COUNT(*) AS so_hd_tong,
+       COUNT(*) FILTER (WHERE k.is_deleted) AS so_hd_huy,
+       NULL::numeric AS so_tien_tt
+FROM k
+GROUP BY 1, 2, 3, 4, 5, 6, 7
+UNION ALL
+SELECT 'tt'::text, k.ky, k.ngay_qd, NULL::text, k.cua_hang, k.kenh_ban,
+       COALESCE(NULLIF(p.payment_method, ''), 'Không rõ'),
+       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+       SUM(p.amount)
+FROM k
+JOIN dwh.fact_sale_payments p ON p.sale_key = k.sale_key
+WHERE NOT k.is_deleted
+GROUP BY 1, 2, 3, 4, 5, 6, 7
+ORDER BY 3""".replace("__NEN_TANG_IN__", _NEN_TANG_IN).replace("__DVK_IN__", _DVK_IN)
 
 _SAN_PHAM_SQL = "WITH " + _PERIOD_CTE + """,
 s AS (
@@ -204,7 +287,12 @@ JOIN dwh.v_item di ON di.item_key = it.item_key
 WHERE it.is_gift IS NOT TRUE
 GROUP BY 1, 2, 3, 4, 5, 6, 7, 8"""
 
-# Trang bổ sung Hội viên: mỗi khách đếm 1 lần ở lần mua đầu tiên trong kỳ (so_khach cộng được).
+# Trang Khách hàng & thành viên. Khách thành viên = bill có customer_key <> -1 (có SĐT trên hóa đơn).
+# Mỗi khách đếm 1 lần ở lần mua đầu tiên trong kỳ (so_khach cộng được). Hai loại dòng (cột loai):
+#   'nhom' theo ngày × cửa hàng × nhóm khách (Mới / Quay lại / Vãng lai) × hạng × tần suất;
+#   'kh'   theo khách × ngày × cửa hàng × hạng (chỉ kỳ này) cho bảng Top khách hàng. Tên khách lấy
+#          dim_customer.customer_name (KHÔNG lấy SĐT / membership_id); trùng tên thì thêm ' #<customer_key>',
+#          không tên thì 'Khách #<customer_key>'.
 _HOI_VIEN_SQL = "WITH " + _PERIOD_CTE + """,
 b AS (
   SELECT CASE WHEN s.tran_date >= r.d_from THEN 'nay' ELSE 'truoc' END AS ky,
@@ -230,40 +318,66 @@ lan_dau AS (
   WHERE NOT f.is_deleted
     AND f.customer_key IN (SELECT DISTINCT customer_key FROM b WHERE customer_key <> -1)
   GROUP BY f.customer_key
+),
+x AS (
+  SELECT s.*, st.store_name AS cua_hang,
+         COALESCE(NULLIF(st.pos_city_name, ''), 'Chưa rõ') AS khu_vuc,
+         CASE WHEN s.customer_key = -1 THEN 'Vãng lai'
+              WHEN ld.ngay_mua_dau >= s.ky_from THEN 'Mới'
+              ELSE 'Quay lại' END AS nhom_khach,
+         CASE WHEN s.customer_key = -1 THEN 'Vãng lai'
+              WHEN COALESCE(s.mt_key, -1) = -1 THEN 'Chưa có hạng'
+              ELSE COALESCE(NULLIF(mt.membership_type_name, ''), mt.membership_type_id) END AS hang_the
+  FROM s
+  LEFT JOIN lan_dau ld ON ld.customer_key = s.customer_key
+  JOIN dwh.dim_store st ON st.store_key = s.store_key
+  LEFT JOIN dwh.dim_membership_type mt ON mt.membership_type_key = s.mt_key
+),
+ten AS (
+  SELECT k.customer_key,
+         CASE WHEN k.ten = '' THEN 'Khách #' || k.customer_key
+              WHEN COUNT(*) OVER (PARTITION BY k.ten) > 1 THEN k.ten || ' #' || k.customer_key
+              ELSE k.ten END AS khach_hang
+  FROM (SELECT DISTINCT x.customer_key, COALESCE(TRIM(c.customer_name), '') AS ten
+        FROM x JOIN dwh.dim_customer c ON c.customer_key = x.customer_key
+        WHERE x.customer_key <> -1 AND x.ky = 'nay') k
 )
-SELECT
-  s.ky,
-  s.ngay_qd,
-  st.store_name AS cua_hang,
-  COALESCE(NULLIF(st.pos_city_name, ''), 'Chưa rõ') AS khu_vuc,
-  CASE WHEN s.customer_key = -1 THEN 'Vãng lai'
-       WHEN ld.ngay_mua_dau >= s.ky_from THEN 'Mới'
-       ELSE 'Quay lại' END AS nhom_khach,
-  CASE WHEN s.customer_key = -1 THEN 'Vãng lai'
-       WHEN COALESCE(s.mt_key, -1) = -1 THEN 'Chưa có hạng'
-       ELSE COALESCE(NULLIF(mt.membership_type_name, ''), mt.membership_type_id) END AS hang_the,
-  CASE WHEN s.customer_key = -1 THEN 'Vãng lai'
-       WHEN s.so_don_ky = 1 THEN '1 lần'
-       WHEN s.so_don_ky = 2 THEN '2 lần'
-       WHEN s.so_don_ky <= 4 THEN '3–4 lần'
+SELECT 'nhom'::text AS loai, x.ky, x.ngay_qd, x.cua_hang, x.khu_vuc, x.nhom_khach, x.hang_the,
+  CASE WHEN x.customer_key = -1 THEN 'Vãng lai'
+       WHEN x.so_don_ky = 1 THEN '1 lần'
+       WHEN x.so_don_ky = 2 THEN '2 lần'
+       WHEN x.so_don_ky <= 4 THEN '3–4 lần'
        ELSE '5+ lần' END AS tan_suat,
-  CASE WHEN s.customer_key = -1 THEN 9
-       WHEN s.so_don_ky = 1 THEN 1
-       WHEN s.so_don_ky = 2 THEN 2
-       WHEN s.so_don_ky <= 4 THEN 3
+  CASE WHEN x.customer_key = -1 THEN 9
+       WHEN x.so_don_ky = 1 THEN 1
+       WHEN x.so_don_ky = 2 THEN 2
+       WHEN x.so_don_ky <= 4 THEN 3
        ELSE 4 END AS tan_suat_stt,
-  SUM(CASE WHEN s.customer_key <> -1 AND s.rn = 1 THEN 1 ELSE 0 END) AS so_khach,
-  SUM(CASE WHEN s.customer_key <> -1 AND s.rn = 1 AND ld.ngay_mua_dau >= s.ky_from THEN 1 ELSE 0 END) AS so_khach_moi,
+  NULL::text AS khach_hang,
+  SUM(CASE WHEN x.customer_key <> -1 AND x.rn = 1 THEN 1 ELSE 0 END) AS so_khach,
+  SUM(CASE WHEN x.customer_key <> -1 AND x.rn = 1 AND x.nhom_khach = 'Mới' THEN 1 ELSE 0 END) AS so_khach_moi,
+  SUM(CASE WHEN x.customer_key <> -1 AND x.rn = 1 AND x.nhom_khach = 'Quay lại' THEN 1 ELSE 0 END) AS so_khach_quay_lai,
   COUNT(*) AS so_don,
-  SUM(CASE WHEN s.customer_key = -1 THEN 0 ELSE 1 END) AS so_don_hv,
-  SUM(s.final_amount) AS doanh_thu,
-  SUM(CASE WHEN s.customer_key = -1 THEN 0 ELSE s.final_amount END) AS doanh_thu_hv
-FROM s
-LEFT JOIN lan_dau ld ON ld.customer_key = s.customer_key
-JOIN dwh.dim_store st ON st.store_key = s.store_key
-LEFT JOIN dwh.dim_membership_type mt ON mt.membership_type_key = s.mt_key
-GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
-ORDER BY 2"""
+  SUM(CASE WHEN x.customer_key = -1 THEN 0 ELSE 1 END) AS so_don_hv,
+  SUM(CASE WHEN x.customer_key = -1 THEN 1 ELSE 0 END) AS so_don_vl,
+  SUM(x.final_amount) AS doanh_thu,
+  SUM(CASE WHEN x.customer_key = -1 THEN 0 ELSE x.final_amount END) AS doanh_thu_hv,
+  SUM(CASE WHEN x.customer_key = -1 THEN x.final_amount ELSE 0 END) AS doanh_thu_vl,
+  NULL::numeric AS doanh_thu_kh,
+  NULL::bigint AS so_don_kh,
+  NULL::date AS ngay_gan_nhat
+FROM x
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+UNION ALL
+SELECT 'kh'::text, x.ky, x.ngay_qd, x.cua_hang, x.khu_vuc, NULL::text, x.hang_the, NULL::text, NULL::int,
+  t.khach_hang,
+  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+  SUM(x.final_amount), COUNT(*), MAX(x.tran_date)
+FROM x
+JOIN ten t ON t.customer_key = x.customer_key
+WHERE x.ky = 'nay'
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+ORDER BY 3"""
 
 # Trang bổ sung Đơn online. Trạng thái hủy suy từ chữ (CANCEL/REJECT/FAIL) — đối chiếu status thật.
 _DON_ONLINE_SQL = "WITH " + _PERIOD_CTE + """,
@@ -401,8 +515,11 @@ FROM ton"""
 
 # --------------------------------------------------------------------------------------
 # Khai báo trang.
-#  filter : {label, column, type: date|select, keep_empty? (dòng để trống cột này không bị lọc đi)}
-#  kpi    : {label, column, agg: sum|avg|ratio|ratio_days|count, denom?, format, good_when: up|down|neutral, hint?}
+#  filter : {label, column, type: date|select|buttons (nút chọn như slicer, bấm lại để bỏ chọn), values? (thứ tự
+#            nút), keep_empty? (dòng để trống cột này không bị lọc đi)}
+#  trang  : subtitle? = dòng mô tả dưới tiêu đề (thay cho tóm tắt bộ lọc)
+#  kpi    : {label, column, agg: sum|avg|ratio|ratio_days|per_day|max|count, denom?, format, good_when: up|down|neutral, hint?}
+#           per_day = tổng(column) ÷ số ngày đang lọc; max = lớn nhất (dùng cho ngày, format 'date')
 #           ratio_days = tổng(column) ÷ (tổng(denom) ÷ số ngày đang lọc), vd. số ngày tồn kho
 #  line/bar/pie/doughnut:
 #           {title, type, x, y[], x_order?, x_format: date|weekday, x_values? (trục cố định),
@@ -414,14 +531,20 @@ FROM ton"""
 #            null_as_zero? (khi xếp, nhãn không có số = 0), positive_only? (chỉ giữ nhãn có số kỳ này > 0),
 #            compare_series? [{ky, label, label_week?, dash?, alpha?}] (dùng với color_by: mỗi nhóm thêm
 #            đường so sánh của kỳ 'ky', vd. 'truoc'), line_y? [cột] (bar: các cột y này vẽ thành đường,
-#            biểu đồ kết hợp), y_colors? {cột: [màu sáng, màu tối]}}
+#            biểu đồ kết hợp), y_colors? {cột: [màu sáng, màu tối]}, y_denoms? {cột y: mẫu số} (agg ratio,
+#            mỗi cột y một mẫu số), colors? {tiền tố nhóm: [sáng, tối]} (màu riêng cho color_by / lát tròn),
+#            x_format 'hour' ('08:00' -> '8'), labels: 'peaks' (chỉ ghi số ở đầu, cuối, đỉnh, đáy),
+#            legend_position?, frame? (khối cao theo màn hình, nội dung dài cuộn trong khung),
+#            y2? [cột] (vẽ theo trục phải riêng, vd. số đơn cạnh doanh thu), y2_format?}
+#  waterfall: {steps: [{label, column, agg?, denom?, minus? (bước trừ), total? (cột đứng từ 0)}],
+#            step_colors? {start, end, down, up}, where?, exclude?, format?}
 #  table  : {x, x_label?, columns: [{label, column, agg?, denom?, format, delta?, delta_label?,
 #            share? (tỉ trọng trên tổng), good_when?, delta_only? (chỉ hiện cột ± kỳ trước),
 #            no_total? (để trống ô dòng Tổng)}], total?, sort?, sort_by?, limit?}
 #  pivot  : {row, col, row_label?, col_label?, values: [{label, column, agg?, denom?, format?,
 #            share?: 'row'|'col', heat?}], total?, row_order?, sort?, limit?}
 #  heatmap: {row, x, row_label?, row_order?, x_values?|x_order?, value: {column, agg?, denom?, format?}}
-#  format : compact | number | decimal | decimal1 | percent | percent2 (2 số lẻ) | vnd | minutes
+#  format : compact | number | decimal | decimal1 | percent | percent2 (2 số lẻ) | vnd | minutes | date
 #  span 1..12 (lưới 12 cột)
 # --------------------------------------------------------------------------------------
 _F_NGAY = {"label": "Ngày", "column": "ngay_qd", "type": "date"}
@@ -430,6 +553,9 @@ _F_NT = {"label": "Nền tảng", "column": "nen_tang", "type": "select"}
 _F_KV = {"label": "Khu vực", "column": "khu_vuc", "type": "select"}
 
 _AOV = {"agg": "ratio", "denom": "so_don"}
+# Màu nền tảng theo mẫu (các sắc đỏ): dùng cho trang Nền tảng giao hàng
+_C_NT = {"Grab": ["#A51C24", "#E0636A"], "GRAB": ["#A51C24", "#E0636A"],
+         "Shopee": ["#DC3B45", "#F07A82"], "Xanh": ["#F2A5AA", "#B9767B"], "XANH": ["#F2A5AA", "#B9767B"]}
 
 PRESETS = {
     "default": {
@@ -438,31 +564,61 @@ PRESETS = {
         "theme": "default", "filters": [], "kpis": [], "charts": [], "sql_template": None,
     },
 
-    # ---------------- 1. Tổng quan doanh thu NYNA ----------------
+    # ---------------- 1. Doanh thu (tổng quan bán hàng toàn chuỗi) ----------------
+    # Bố cục theo mẫu: hàng 1 = theo ngày (8) + thác nước gộp -> thuần (4); hàng 2 = xếp hạng cửa hàng (5)
+    # + theo khung giờ (4) + phương thức thanh toán (3). Khối "frame": cao theo màn hình, dài thì cuộn.
     "tong_quan": {
-        "name": "Tổng quan", "title": "Tổng quan doanh thu NYNA",
-        "description": "4 KPI (Doanh thu Net, Số đơn, AOV, Số món/đơn) có so sánh kỳ trước; doanh thu theo "
-                       "ngày (đường), theo cửa hàng, nền tảng, giờ (cột).",
+        "name": "Doanh thu", "title": "Doanh thu", "subtitle": "Tổng quan bán hàng toàn chuỗi",
+        "description": "Doanh thu thuần, số hóa đơn, giá trị TB/hóa đơn, doanh thu TB/ngày, tổng giảm giá, tỷ lệ hóa "
+                       "đơn hủy (so kỳ trước); doanh thu theo ngày; thác nước từ doanh thu gộp đến thuần (giảm giá "
+                       "món, giảm giá hóa đơn, khác); xếp hạng cửa hàng; doanh thu theo khung giờ; phương thức "
+                       "thanh toán. Lọc theo cửa hàng, kênh bán (Tại cửa hàng / Nền tảng giao hàng / Dịch vụ khác).",
         "theme": "nyna",
-        "filters": [_F_NGAY, _F_CH, _F_NT, _F_KV],
+        "filters": [{**_F_NGAY, "label": "Khoảng ngày"}, _F_CH,
+                    {"label": "Kênh bán", "column": "kenh_ban", "type": "buttons"}],
         "kpis": [
-            {"label": "Doanh thu Net", "column": "doanh_thu", "agg": "sum", "format": "compact"},
-            {"label": "Số đơn", "column": "so_don", "agg": "sum", "format": "number"},
-            {"label": "AOV", "column": "doanh_thu", **_AOV, "format": "compact"},
-            {"label": "Số món/đơn", "column": "so_mon", **_AOV, "format": "decimal"},
+            {"label": "Doanh thu thuần", "column": "doanh_thu", "agg": "sum", "format": "compact"},
+            {"label": "Số hóa đơn", "column": "so_don", "agg": "sum", "format": "number"},
+            {"label": "Giá trị TB / hóa đơn", "column": "doanh_thu", **_AOV, "format": "compact"},
+            {"label": "Doanh thu TB / ngày", "column": "doanh_thu", "agg": "per_day", "format": "compact"},
+            {"label": "Tổng giảm giá", "column": "giam_gia", "agg": "sum", "format": "compact",
+             "good_when": "down", "hint": "Giảm giá món + giảm giá hóa đơn"},
+            {"label": "Tỷ lệ hóa đơn hủy", "column": "so_hd_huy", "agg": "ratio", "denom": "so_hd_tong",
+             "format": "percent", "good_when": "down", "hint": "Hóa đơn đã xóa ÷ tổng hóa đơn"},
         ],
         "charts": [
-            {"title": "Doanh thu Net theo ngày", "type": "line",
-             "x": "ngay_qd", "x_format": "weekday", "y": ["doanh_thu"], "compare": True, "span": 7},
-            {"title": "Doanh thu Net theo cửa hàng", "type": "bar",
-             "x": "cua_hang", "y": ["doanh_thu"], "compare": True, "sort": "desc", "span": 5},
-            {"title": "Doanh thu Net theo nguồn đơn", "type": "bar", "horizontal": True,
-             "x": "nen_tang", "y": ["doanh_thu"], "compare": True, "sort": "desc", "span": 4,
-             "exclude": {"nen_tang": ["APP_BRAND_4A8I"]}},
-            {"title": "Doanh thu Net theo giờ", "type": "bar", "x": "gio", "x_values": HOURS,
-             "y": ["doanh_thu"], "color_by": "ca", "span": 8},
+            {"title": "Doanh thu theo ngày", "type": "line", "x": "ngay_qd", "x_format": "date",
+             "y": ["doanh_thu"], "compare": True, "where": {"loai": "hd"}, "frame": True, "span": 8},
+            {"title": "Từ doanh thu gộp đến thuần", "type": "waterfall", "where": {"loai": "hd"},
+             "steps": [
+                 {"label": "Gộp", "column": "dt_gop", "total": True},
+                 {"label": "Giảm giá món", "column": "gg_mon", "minus": True},
+                 {"label": "Giảm giá hóa đơn", "column": "gg_hd", "minus": True},
+                 {"label": "Khác", "column": "gg_khac", "minus": True},
+                 {"label": "Total", "column": "doanh_thu", "total": True},
+             ],
+             "step_colors": {"start": ["#DC3B45", "#E5535C"], "end": ["#A51C24", "#E0636A"],
+                             "down": ["#F2B8BC", "#7A4A4E"], "up": ["#F2B8BC", "#7A4A4E"]},
+             "frame": True, "span": 4},
+            {"title": "Xếp hạng cửa hàng", "type": "table", "x": "cua_hang", "x_label": "Cửa hàng",
+             "where": {"loai": "hd"},
+             "columns": [
+                 {"label": "Doanh thu", "column": "doanh_thu", "format": "compact",
+                  "delta": True, "delta_label": "% TT"},
+                 {"label": "Hóa đơn", "column": "so_don", "format": "number"},
+                 {"label": "AOV", "column": "doanh_thu", **_AOV, "format": "compact"},
+                 {"label": "Tỷ trọng", "column": "doanh_thu", "share": True, "format": "percent"},
+             ],
+             "total": True, "total_label": "Total", "sort": "desc", "sort_by": "doanh_thu",
+             "frame": True, "span": 5},
+            {"title": "Doanh thu theo khung giờ", "type": "bar", "x": "gio", "x_values": HOURS,
+             "x_format": "hour", "y": ["doanh_thu"], "where": {"loai": "hd"}, "labels": "peaks",
+             "legend": False, "frame": True, "span": 4},
+            {"title": "Phương thức thanh toán", "type": "bar", "horizontal": True, "x": "phuong_thuc",
+             "y": ["so_tien_tt"], "where": {"loai": "tt"}, "sort": "desc", "legend": False,
+             "y_colors": {"so_tien_tt": ["#E8737A", "#E5535C"]}, "frame": True, "span": 3},
         ],
-        "sql_template": _BAN_HANG_SQL,
+        "sql_template": _DOANH_THU_SQL,
     },
 
     # ---------------- 2. Cửa hàng ----------------
@@ -494,39 +650,60 @@ PRESETS = {
         "sql_template": _BAN_HANG_SQL,
     },
 
-    # ---------------- 3. Nền tảng ----------------
+    # ---------------- 3. Nền tảng giao hàng ----------------
+    # Bố cục: hàng 1 = theo ngày (5) + theo giờ (4) + tỷ trọng (3); hàng 2 = bảng so sánh (7) + theo cửa hàng (5).
+    # Mỗi hàng đủ 12 cột lưới nên không khối nào bị đẩy xuống hàng riêng.
     "nen_tang": {
-        "name": "Nền tảng", "title": "Nền tảng",
-        "description": "Chỉ gồm các nền tảng giao hàng GrabFood, ShopeeFood, Xanh SM. Bảng chỉ số theo nền tảng (doanh thu, % so kỳ trước, tỉ trọng, số đơn, AOV); "
-                       "doanh thu theo tuần của từng nền tảng (theo từng ngày, so với tuần trước); bảng chéo cửa hàng x nền tảng.",
+        "name": "Nền tảng", "title": "Nền tảng giao hàng", "subtitle": "GrabFood · ShopeeFood · Xanh SM",
+        "description": "Chỉ gồm các nền tảng giao hàng GrabFood, ShopeeFood, Xanh SM. KPI doanh thu nền tảng, "
+                       "doanh thu thực nhận (sau hoa hồng), đơn, giá trị TB/đơn, tỷ trọng trên tổng doanh thu, tỷ lệ "
+                       "hoa hồng; doanh thu theo ngày của từng nền tảng; doanh thu và số đơn theo giờ; tỷ trọng "
+                       "doanh thu; bảng so sánh hiệu quả "
+                       "nền tảng (doanh thu, % so kỳ trước, đơn, AOV, hoa hồng, % hoa hồng, thực nhận); doanh thu "
+                       "nền tảng theo cửa hàng.",
         "theme": "nyna",
-        "filters": [_F_NGAY, _F_NT, _F_KV],
-        "kpis": [],
+        # Dòng 'tong' (tổng doanh thu mọi kênh) để trống nen_tang: keep_empty để chọn nền tảng không làm mất nó
+        "filters": [{**_F_NGAY, "label": "Khoảng ngày"}, _F_CH,
+                    {"label": "Nền tảng", "column": "nen_tang", "type": "buttons", "keep_empty": True}],
+        "kpis": [
+            {"label": "Doanh thu nền tảng", "column": "doanh_thu", "agg": "sum", "format": "compact"},
+            {"label": "Doanh thu thực nhận", "column": "thuc_nhan", "agg": "sum", "format": "compact",
+             "hint": "Doanh thu − hoa hồng nền tảng"},
+            {"label": "Đơn nền tảng", "column": "so_don", "agg": "sum", "format": "number"},
+            {"label": "Giá trị TB / đơn", "column": "doanh_thu", **_AOV, "format": "compact"},
+            {"label": "Tỷ trọng trên tổng DT", "column": "doanh_thu", "agg": "ratio", "denom": "doanh_thu_tong",
+             "format": "percent", "good_when": "neutral", "hint": "Doanh thu nền tảng ÷ doanh thu mọi kênh"},
+            {"label": "Tỷ lệ hoa hồng", "column": "hoa_hong", "agg": "ratio", "denom": "doanh_thu",
+             "format": "percent", "good_when": "down", "hint": "Hoa hồng ÷ doanh thu nền tảng"},
+        ],
         "charts": [
-            {"title": "Chỉ số theo nền tảng", "type": "table", "x": "nen_tang", "x_label": "Tên nền tảng",
+            {"title": "Doanh thu nền tảng theo ngày", "type": "line", "x": "ngay_qd", "x_format": "date",
+             "y": ["doanh_thu"], "color_by": "nen_tang", "colors": _C_NT, "where": {"loai": "nt"},
+             "frame": True, "span": 5},
+            # Cột = doanh thu (trục trái), đường = số đơn (trục phải, y2)
+            {"title": "Doanh thu và số đơn theo giờ", "type": "bar", "x": "gio", "x_values": HOURS,
+             "x_format": "hour", "y": ["doanh_thu", "so_don"], "line_y": ["so_don"], "y2": ["so_don"],
+             "y2_format": "number", "y_labels": {"doanh_thu": "Doanh thu", "so_don": "Số đơn"},
+             "y_colors": {"so_don": ["#8E1B22", "#F08A90"]}, "where": {"loai": "nt"}, "labels": False,
+             "frame": True, "span": 4},
+            {"title": "Tỷ trọng doanh thu", "type": "doughnut", "x": "nen_tang", "y": ["doanh_thu"],
+             "colors": _C_NT, "where": {"loai": "nt"}, "frame": True, "span": 3},
+            {"title": "So sánh hiệu quả nền tảng", "type": "table", "x": "nen_tang", "x_label": "Nền tảng",
+             "where": {"loai": "nt"},
              "columns": [
-                 {"label": "Doanh thu Net", "column": "doanh_thu", "format": "number",
-                  "delta": True, "delta_label": "% so với kỳ trước"},
-                 {"label": "Tỉ trọng nền tảng", "column": "doanh_thu", "share": True, "format": "percent"},
-                 {"label": "Số đơn", "column": "so_don", "format": "number"},
-                 {"label": "AOV", "column": "doanh_thu", **_AOV, "format": "number"},
+                 {"label": "Doanh thu", "column": "doanh_thu", "format": "compact",
+                  "delta": True, "delta_label": "% TT"},
+                 {"label": "Đơn", "column": "so_don", "format": "number"},
+                 {"label": "AOV", "column": "doanh_thu", **_AOV, "format": "compact"},
+                 {"label": "Hoa hồng", "column": "hoa_hong", "format": "compact"},
+                 {"label": "% HH", "column": "hoa_hong", "agg": "ratio", "denom": "doanh_thu", "format": "percent"},
+                 {"label": "Thực nhận", "column": "thuc_nhan", "format": "compact"},
              ],
-             "total": True, "sort": "desc", "sort_by": "doanh_thu", "span": 12},
-            # Theo từng ngày trong khoảng đang lọc, mỗi nền tảng 1 đường liền + 1 đường nét đứt
-            # cùng màu so với tuần trước (kỳ trước).
-            {"title": "Doanh thu Net theo tuần và nền tảng", "type": "line",
-             "x": "ngay_qd", "x_format": "weekday", "y": ["doanh_thu"], "color_by": "nen_tang",
-             "compare_series": [
-                 {"ky": "truoc", "label": "kỳ trước", "label_week": "tuần trước", "dash": [6, 4]},
-             ],
-             "height": 320, "span": 12},
-            {"title": "Doanh thu Net theo cửa hàng và nền tảng", "type": "pivot",
-             "row": "cua_hang", "col": "nen_tang", "row_label": "Cửa hàng", "col_label": "Nền tảng",
-             "values": [
-                 {"label": "Doanh thu Net", "column": "doanh_thu", "format": "number"},
-                 {"label": "Tỉ trọng nền tảng", "column": "doanh_thu", "share": "row", "heat": True},
-             ],
-             "span": 12},
+             "total": True, "total_label": "Total", "sort": "desc", "sort_by": "doanh_thu",
+             "frame": True, "span": 7},
+            {"title": "Doanh thu nền tảng theo cửa hàng", "type": "bar", "horizontal": True,
+             "x": "cua_hang", "y": ["doanh_thu"], "color_by": "nen_tang", "colors": _C_NT, "stacked": True,
+             "where": {"loai": "nt"}, "sort": "desc", "frame": True, "span": 5},
         ],
         "sql_template": _NEN_TANG_SQL,
     },
@@ -582,48 +759,64 @@ PRESETS = {
         "sql_template": _BAN_HANG_SQL,
     },
 
-    # ---------------- Bổ sung: Khách hàng & hội viên ----------------
+    # ---------------- Bổ sung: Khách hàng & thành viên ----------------
+    # Bố cục theo mẫu: hàng 1 = khách mới / quay lại theo ngày (7) + doanh thu theo hạng (5);
+    # hàng 2 = top khách hàng thành viên (5) + AOV thành viên vs vãng lai theo cửa hàng (7).
     "hoi_vien": {
-        "name": "Hội viên", "title": "Khách hàng & hội viên",
-        "description": "Khách hội viên, khách mới, tần suất mua, chi tiêu TB/khách, tỉ trọng doanh thu hội viên; "
-                       "xu hướng theo ngày theo nhóm khách (Mới/Quay lại/Vãng lai), theo hạng thẻ, tần suất.",
+        "name": "Khách hàng", "title": "Khách hàng & thành viên",
+        "subtitle": "Khách thành viên có số điện thoại trên hóa đơn",
+        "description": "Khách thành viên mua hàng, khách mới, tỷ lệ quay lại, doanh thu thành viên, AOV thành viên, "
+                       "tần suất mua TB (so kỳ trước); khách mới và quay lại theo ngày; doanh thu theo hạng thành "
+                       "viên; top khách hàng thành viên (doanh thu, hóa đơn, AOV, lần mua gần nhất); AOV thành viên "
+                       "và khách vãng lai theo cửa hàng.",
         "theme": "nyna",
-        "filters": [_F_NGAY, _F_CH, _F_KV,
-                    {"label": "Hạng thẻ", "column": "hang_the", "type": "select"},
-                    {"label": "Nhóm khách", "column": "nhom_khach", "type": "select"}],
+        "filters": [{**_F_NGAY, "label": "Khoảng ngày"}, _F_CH,
+                    {"label": "Hạng thành viên", "column": "hang_the", "type": "select"}],
         "kpis": [
-            {"label": "Khách hội viên mua hàng", "column": "so_khach", "agg": "sum", "format": "number"},
+            {"label": "Khách hàng mua", "column": "so_khach", "agg": "sum", "format": "number",
+             "hint": "Khách thành viên có mua trong kỳ"},
             {"label": "Khách mới", "column": "so_khach_moi", "agg": "sum", "format": "number",
              "hint": "Lần mua đầu tiên rơi vào kỳ"},
-            {"label": "Tần suất mua", "column": "so_don_hv", "agg": "ratio", "denom": "so_khach",
-             "format": "decimal", "hint": "Đơn / khách hội viên"},
-            {"label": "Chi tiêu TB / khách", "column": "doanh_thu_hv", "agg": "ratio", "denom": "so_khach",
+            {"label": "Tỷ lệ quay lại", "column": "so_khach_quay_lai", "agg": "ratio", "denom": "so_khach",
+             "format": "percent", "hint": "Khách đã từng mua trước kỳ ÷ khách mua"},
+            {"label": "Doanh thu thành viên", "column": "doanh_thu_hv", "agg": "sum", "format": "compact"},
+            {"label": "AOV thành viên", "column": "doanh_thu_hv", "agg": "ratio", "denom": "so_don_hv",
              "format": "compact"},
-            {"label": "Tỉ trọng DT hội viên", "column": "doanh_thu_hv", "agg": "ratio", "denom": "doanh_thu",
-             "format": "percent"},
+            {"label": "Tần suất mua TB", "column": "so_don_hv", "agg": "ratio", "denom": "so_khach",
+             "format": "decimal", "hint": "Hóa đơn ÷ khách thành viên"},
         ],
         "charts": [
-            {"title": "Doanh thu Net theo ngày của từng nhóm khách", "type": "line",
-             "x": "ngay_qd", "x_format": "weekday", "y": ["doanh_thu"], "color_by": "nhom_khach", "span": 6},
-            {"title": "Khách mới theo ngày", "type": "line",
-             "x": "ngay_qd", "x_format": "weekday", "y": ["so_khach_moi"], "compare": True,
-             "format": "number", "span": 6},
-            {"title": "Số khách theo tần suất mua", "type": "bar",
-             "x": "tan_suat", "x_order": "tan_suat_stt", "y": ["so_khach"], "compare": True,
-             "hide_empty": True, "format": "number", "span": 6},
-            {"title": "Chi tiêu TB / khách theo hạng thẻ", "type": "bar",
-             "x": "hang_the", "y": ["doanh_thu_hv"], "agg": "ratio", "denom": "so_khach",
-             "compare": True, "sort": "desc", "hide_empty": True, "span": 6},
-            {"title": "Chỉ số hội viên theo cửa hàng", "type": "table", "x": "cua_hang", "x_label": "Tên cửa hàng",
+            {"title": "Khách mới và khách quay lại theo ngày", "type": "bar", "x": "ngay_qd", "x_format": "date",
+             "y": ["so_khach"], "color_by": "nhom_khach", "stacked": True, "format": "number",
+             "where": {"loai": "nhom"}, "exclude": {"nhom_khach": ["Vãng lai"]},
+             "colors": {"Mới": ["#F2A5AA", "#B9767B"], "Quay lại": ["#DC3B45", "#E5535C"]},
+             "frame": True, "span": 7},
+            {"title": "Doanh thu theo hạng thành viên", "type": "table", "x": "hang_the", "x_label": "Hạng",
+             "where": {"loai": "nhom"}, "exclude": {"hang_the": ["Vãng lai"]},
              "columns": [
-                 {"label": "Khách HV", "column": "so_khach", "format": "number", "delta": True},
-                 {"label": "Khách mới", "column": "so_khach_moi", "format": "number"},
-                 {"label": "Chi tiêu TB/khách", "column": "doanh_thu_hv", "agg": "ratio", "denom": "so_khach",
-                  "format": "number", "delta": True},
-                 {"label": "Tỉ trọng DT HV", "column": "doanh_thu_hv", "agg": "ratio", "denom": "doanh_thu",
-                  "format": "percent"},
+                 {"label": "Doanh thu", "column": "doanh_thu_hv", "format": "compact",
+                  "delta": True, "delta_label": "% TT"},
+                 {"label": "Khách", "column": "so_khach", "format": "number"},
              ],
-             "total": True, "sort": "desc", "sort_by": "doanh_thu", "span": 12},
+             "total": True, "total_label": "Total", "sort": "desc", "sort_by": "doanh_thu_hv",
+             "frame": True, "span": 5},
+            {"title": "Top khách hàng thành viên", "type": "table", "x": "khach_hang", "x_label": "Khách hàng",
+             "where": {"loai": "kh"},
+             "columns": [
+                 {"label": "Doanh thu", "column": "doanh_thu_kh", "format": "compact"},
+                 {"label": "HĐ", "column": "so_don_kh", "format": "number"},
+                 {"label": "AOV", "column": "doanh_thu_kh", "agg": "ratio", "denom": "so_don_kh",
+                  "format": "compact"},
+                 {"label": "Gần nhất", "column": "ngay_gan_nhat", "agg": "max", "format": "date"},
+             ],
+             "total": True, "total_label": "Total", "sort": "desc", "sort_by": "doanh_thu_kh",
+             "limit": 50, "frame": True, "span": 5},
+            {"title": "AOV thành viên và khách vãng lai theo cửa hàng", "type": "bar", "x": "cua_hang",
+             "y": ["doanh_thu_hv", "doanh_thu_vl"], "agg": "ratio",
+             "y_denoms": {"doanh_thu_hv": "so_don_hv", "doanh_thu_vl": "so_don_vl"},
+             "y_labels": {"doanh_thu_hv": "Thành viên", "doanh_thu_vl": "Vãng lai"},
+             "y_colors": {"doanh_thu_hv": ["#DC3B45", "#E5535C"], "doanh_thu_vl": ["#F5C2C5", "#9C5A5E"]},
+             "where": {"loai": "nhom"}, "frame": True, "span": 7},
         ],
         "sql_template": _HOI_VIEN_SQL,
     },
@@ -669,6 +862,7 @@ PRESETS = {
     # ---------------- Bổ sung: Kho nguyên vật liệu (schema nvl) ----------------
     "kho_nvl": {
         "name": "Kho NVL", "title": "Kho nguyên vật liệu",
+        "subtitle": "Tồn kho, nhập mua và tiêu hao theo định mức",
         "description": "Tồn kho, nhập mua và tiêu hao NVL theo định mức: giá trị tồn kho (ngày cuối kỳ), số ngày "
                        "tồn kho, giá trị nhập mua, tiêu hao định mức, tỷ lệ hao hụt (hủy ÷ tiêu hao định mức), số "
                        "NVL tồn âm; nhập mua và tiêu hao theo ngày, nhập mua theo nhà cung cấp, bảng theo kho, "
@@ -693,13 +887,15 @@ PRESETS = {
              "good_when": "down", "hint": "Số dòng kho × NVL tồn < 0"},
         ],
         "charts": [
+            # Bố cục như mẫu: 2 hàng, mỗi hàng 7 + 5 cột lưới; khối "frame" cao theo màn hình (KPI + 2 hàng
+            # vừa 1 màn 1080p), nội dung dài cuộn trong khung, dòng Total của bảng luôn hiện.
             {"title": "Nhập mua và tiêu hao định mức theo ngày", "type": "bar",
              "x": "ngay_qd", "x_format": "date", "y": ["gia_tri_nhap", "tieu_hao_dm"],
              "line_y": ["tieu_hao_dm"], "y_colors": {"tieu_hao_dm": ["#8E1B22", "#F08A90"]},
-             "exclude": {"loai": ["ton"]}, "hide_empty": True, "span": 7},
+             "exclude": {"loai": ["ton"]}, "hide_empty": True, "frame": True, "span": 7},
             {"title": "Nhập mua theo nhà cung cấp", "type": "bar", "horizontal": True,
              "x": "nha_cung_cap", "y": ["gia_tri_nhap"], "where": {"loai": "nhap"},
-             "sort": "desc", "limit": 15, "legend": False, "span": 5},
+             "sort": "desc", "limit": 50, "legend": False, "frame": True, "span": 5},
             {"title": "Tình hình theo kho", "type": "table", "x": "kho", "x_label": "Kho",
              "columns": [
                  {"label": "Tồn kho", "column": "ton_kho", "format": "compact"},
@@ -711,7 +907,8 @@ PRESETS = {
                   "format": "percent2"},
                  {"label": "Tồn âm", "column": "ton_am", "format": "number"},
              ],
-             "total": True, "total_label": "Total", "sort": "desc", "sort_by": "ton_kho", "span": 7},
+             "total": True, "total_label": "Total", "sort": "desc", "sort_by": "ton_kho",
+             "frame": True, "span": 7},
             # Giá mua TB của từng NVL (tiền ÷ số lượng đơn vị chính) so với kỳ trước; dòng Tổng để trống
             # vì cộng giá của nhiều NVL khác đơn vị là vô nghĩa.
             {"title": "Top NVL nhập mua", "type": "table", "x": "nvl", "x_label": "Nguyên vật liệu",
@@ -723,7 +920,7 @@ PRESETS = {
                  {"label": "Tồn kho", "column": "ton_kho", "format": "compact"},
              ],
              "total": True, "total_label": "Total", "sort": "desc", "sort_by": "gia_tri_nhap",
-             "limit": 20, "span": 5},
+             "limit": 30, "frame": True, "span": 5},
         ],
         "sql_template": _KHO_NVL_SQL,
     },
@@ -734,10 +931,10 @@ REPORT_PAGES = ["tong_quan", "cua_hang", "nen_tang", "san_pham", "hanh_vi"]
 # Mọi trang dựng sẵn được (có SQL mẫu): dùng cho create_dashboard(pages=...) và AnalysisBrief.dashboard_pages
 PAGE_NAMES = [n for n, p in PRESETS.items() if p.get("sql_template")]
 
-_CHART_TYPES = {"line", "bar", "pie", "doughnut", "table", "pivot", "heatmap"}
-_AGGS = {"sum", "avg", "ratio", "ratio_days", "count"}
-_FORMATS = {"compact", "number", "decimal", "decimal1", "percent", "percent2", "vnd", "minutes"}
-_FILTER_TYPES = {"date", "select"}
+_CHART_TYPES = {"line", "bar", "pie", "doughnut", "table", "pivot", "heatmap", "waterfall"}
+_AGGS = {"sum", "avg", "ratio", "ratio_days", "per_day", "max", "count"}
+_FORMATS = {"compact", "number", "decimal", "decimal1", "percent", "percent2", "vnd", "minutes", "date"}
+_FILTER_TYPES = {"date", "select", "buttons"}
 _TOKENS = ("__D_FROM__", "__D_TO__", "__P_FROM__", "__N__")
 
 
@@ -827,8 +1024,9 @@ def required_columns(name: str) -> list[str]:
     for c in p["charts"]:
         add(*(c.get("where") or {}).keys())
         add(c.get("x"), c.get("x_order"), c.get("color_by"), c.get("denom"), c.get("sort_by"),
-            c.get("row"), c.get("col"), c.get("row_order"), *c.get("y", []))
-        for s in c.get("columns", []) + c.get("values", []) + ([c["value"]] if c.get("value") else []):
+            c.get("row"), c.get("col"), c.get("row_order"), *c.get("y", []), *(c.get("y_denoms") or {}).values())
+        for s in (c.get("columns", []) + c.get("values", []) + c.get("steps", [])
+                  + ([c["value"]] if c.get("value") else [])):
             add(*_spec_cols(s))
     return cols
 
@@ -849,6 +1047,7 @@ def build_dashboard(name: str, columns, rows, tab_name: str | None = None) -> di
     return {
         "name": tab_name or p.get("name") or name,
         "title": p.get("title") or name,
+        "subtitle": p.get("subtitle"),
         "theme": THEMES[p["theme"]],
         "labels": dict(COLUMN_LABELS),
         "filters": copy.deepcopy(p["filters"]),
@@ -932,10 +1131,15 @@ def validate_presets() -> None:
                 if not c.get("x") or not c.get("y"):
                     errs.append(f"{w}: thiếu x hoặc y")
                 if c.get("agg") in ("ratio", "ratio_days") and not c.get("denom"):
-                    errs.append(f"{w}: ratio thiếu denom")
+                    no_den = [y for y in c.get("y", []) if not (c.get("y_denoms") or {}).get(y)]
+                    if no_den:
+                        errs.append(f"{w}: ratio thiếu denom")
                 bad_line = [y for y in c.get("line_y", []) if y not in c.get("y", [])]
                 if bad_line:
                     errs.append(f"{w}: line_y {bad_line} phải nằm trong y")
+                bad_y2 = [y for y in c.get("y2", []) if y not in c.get("y", [])]
+                if bad_y2:
+                    errs.append(f"{w}: y2 {bad_y2} phải nằm trong y")
             elif t == "table":
                 for s in c.get("columns", []):
                     chk_spec(w, s)
@@ -946,6 +1150,11 @@ def validate_presets() -> None:
                     chk_spec(w, s)
                     if s.get("share") not in (None, "row", "col"):
                         errs.append(f"{w}: share phải là 'row' hoặc 'col'")
+            elif t == "waterfall":
+                if not c.get("steps"):
+                    errs.append(f"{w}: waterfall cần steps")
+                for s in c.get("steps", []):
+                    chk_spec(w, s)
             elif t == "heatmap":
                 if not c.get("row") or not c.get("x") or not c.get("value"):
                     errs.append(f"{w}: heatmap cần row, x, value")
