@@ -271,6 +271,7 @@ Khai báo trong `app/agent/tools/dashboard_presets.py`. Mỗi trang = bộ lọc
 | `hanh_vi` — Hành vi khách hàng | Heatmap số đơn theo thứ × giờ và cửa hàng × giờ; đơn trung bình mỗi giờ theo khung Sáng/Ngày/Đêm |
 | `hoi_vien` (bổ sung) | Khách hội viên, khách mới, tần suất mua, chi tiêu TB, theo hạng thẻ |
 | `don_online` (bổ sung) | Đơn online: số đơn, GMV, tỉ lệ huỷ, thời gian xác nhận theo ngày và nền tảng |
+| `kho_nvl` (bổ sung) — Kho nguyên vật liệu | Schema `nvl`: giá trị tồn kho (ngày cuối kỳ), số ngày tồn, nhập mua, tiêu hao định mức, tỷ lệ hao hụt (hủy ÷ tiêu hao ĐM), NVL tồn âm; nhập mua + tiêu hao theo ngày, theo nhà cung cấp, bảng theo kho, top NVL nhập mua. Chỉ người được xem khối `nvl` |
 | `default` | Tự do: agent tự viết SQL và khai báo khối |
 
 Quy ước dataset: mỗi dòng ở mức chi tiết, số đo cộng được; cột `ky` (`nay` / `truoc` / `cu`) và `ngay_qd`

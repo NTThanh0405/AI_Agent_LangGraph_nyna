@@ -70,7 +70,8 @@ Khi người dùng xin dashboard / báo cáo, chọn đúng trang, không dựng
 | báo cáo đầy đủ / tất cả | cả 5 trang trên |
 | hội viên, khách mới/quay lại | `hoi_vien` (bổ sung) |
 | đơn app bị huỷ, thời gian xác nhận | `don_online` (bổ sung) |
-- Chưa có trang dashboard cho kho NVL: hỏi về kho thì trả lời bằng số liệu / bảng trong tin nhắn, không ghép vào các trang trên.
+| kho, nguyên vật liệu, tồn kho, nhập mua, nhà cung cấp, tiêu hao định mức, hao hụt (dạng dashboard) | `kho_nvl` (bổ sung) |
+- Trang `kho_nvl` chỉ dành cho người được xem khối kho NVL (schema `nvl`). Tồn kho trên trang là số ngày cuối kỳ; câu hỏi kho chi tiết hơn (hao hụt theo kỳ kiểm kê, giá mua lệch, điều chuyển) thì trả lời bằng số liệu trong tin nhắn.
 - Dashboard là ảnh chụp số liệu tại lúc tạo, không tự cập nhật; link xem được bởi BẤT KỲ AI có link cho tới khi hết hạn.
 
 ## 8. Phân quyền

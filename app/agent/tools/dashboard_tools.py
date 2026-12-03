@@ -342,8 +342,8 @@ async def create_dashboard(
 
     1. Trang có sẵn (ưu tiên): truyền `pages` và kỳ `period_start`, `period_end` (YYYY-MM-DD, gồm hai đầu,
        tối đa 92 ngày). Trang: tong_quan (tổng quan hiệu suất), cua_hang, nen_tang, san_pham,
-       hanh_vi (giờ cao điểm), hoi_vien, don_online. pages rỗng = 5 trang chính. Bỏ trống kỳ = tuần trọn
-       vẹn gần nhất. KHÔNG viết SQL: hệ thống tự dựng SQL, kỳ trước và bố cục.
+       hanh_vi (giờ cao điểm), hoi_vien, don_online, kho_nvl (kho nguyên vật liệu: tồn kho, nhập mua,
+       tiêu hao định mức, hao hụt). pages rỗng = 5 trang chính. Bỏ trống kỳ = tuần trọn vẹn gần nhất. KHÔNG viết SQL: hệ thống tự dựng SQL, kỳ trước và bố cục.
     2. Yêu cầu không có trang sẵn: truyền `dashboards` (preset 'default'), mỗi phần tử là một tab với
        MỘT dataset_sql chi tiết + filters, kpis, charts tự khai báo.
 
