@@ -898,8 +898,13 @@ TEMPLATE = r"""<!DOCTYPE html>
     afterDatasetsDraw: function (chart, args, o) {
       if (!o || !(o.show || o.pie)) return;
       var ctx = chart.ctx, hz = chart.options.indexAxis === 'y', F = fmtFor(o.style);
+      // Bề rộng mỗi nhóm cột trên trục ngang: hẹp (vd. 30 ngày, 24 giờ) thì nhãn cột xoay dọc,
+      // nhãn đường chỉ ghi ở đỉnh / đáy và bỏ đường kỳ trước, để mọi biểu đồ vẫn có số mà không đè nhau.
+      var area = chart.chartArea, nCat = Math.max(1, (chart.data.labels || []).length);
+      var slot = hz || !area ? Infinity : (area.right - area.left) / nCat;
+      var crowded = slot < 46;
       ctx.save();
-      ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+      ctx.font = '600 ' + (slot < 30 ? 10 : 11) + 'px "Segoe UI", system-ui, sans-serif';
       if (o.pie) {   // tròn / vành khuyên: ghi % ngay ngoài từng lát (lát < 2% bỏ qua cho đỡ rối)
         var ds0 = chart.data.datasets[0], meta0 = chart.getDatasetMeta(0);
         var tot = (ds0.data || []).reduce(function (a, b) { return a + (typeof b === 'number' && b > 0 ? b : 0); }, 0);
@@ -929,7 +934,22 @@ TEMPLATE = r"""<!DOCTYPE html>
         }
         return hi || lo;
       }
-      function drawAt(pt, v, box, kd) {
+      // Nhiều đường dày cùng lúc (vd. 3 nền tảng × 30 ngày): mỗi đường chỉ ghi điểm đầu, cuối,
+      // cao nhất, thấp nhất để không đè nhau; một đường thì ghi các đỉnh / đáy.
+      function isExtreme(arr, i) {
+        var v = arr[i];
+        if (typeof v !== 'number' || !v) return false;
+        var first = -1, last = -1, hi = -Infinity, lo = Infinity;
+        for (var j = 0; j < arr.length; j++) {
+          if (typeof arr[j] !== 'number') continue;
+          if (first < 0) first = j;
+          last = j;
+          if (arr[j] > hi) hi = arr[j];
+          if (arr[j] < lo) lo = arr[j];
+        }
+        return i === first || i === last || v === hi || v === lo;
+      }
+      function drawAt(pt, v, box, kd, flat) {
         var t = F.short(kd || o.kind, v);
         if (!t) return;
         if (box) {   // nhãn có nền (đường vẽ trên cột): đặt dưới điểm, nền nhạt để không chìm vào cột
@@ -942,6 +962,11 @@ TEMPLATE = r"""<!DOCTYPE html>
           return;
         }
         if (hz) { ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, pt.x + 4, pt.y); }
+        else if (!flat && ctx.measureText(t).width + 4 > slot) {   // cột hẹp hơn chữ: xoay dọc, đọc từ dưới lên
+          ctx.save(); ctx.translate(pt.x, pt.y - 4); ctx.rotate(-Math.PI / 2);
+          ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, 0, 0);
+          ctx.restore();
+        }
         else { ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(t, pt.x, pt.y - 5); }
       }
       if (o.stacked) {
@@ -957,15 +982,22 @@ TEMPLATE = r"""<!DOCTYPE html>
         ctx.fillStyle = o.color;
         tops.forEach(function (pt, i) { if (pt) drawAt(pt, totals[i]); });
       } else {
+        var nLines = chart.data.datasets.filter(function (ds, di) {
+          return (ds.type || chart.config.type) === 'line' && !ds.noLabel && !ds.isPrev && !chart.getDatasetMeta(di).hidden;
+        }).length;
         chart.data.datasets.forEach(function (ds, di) {
           var meta = chart.getDatasetMeta(di);
           if (meta.hidden || ds.noLabel) return;
+          var isLine = (ds.type || chart.config.type) === 'line';
+          var pick = isLine && crowded && nLines > 1 ? isExtreme : isPeak;
+          if (isLine && crowded && ds.isPrev) return;
+          var peaks = o.peaks || (isLine && crowded);
           ctx.fillStyle = ds.labelColor || o.color;
           meta.data.forEach(function (pt, i) {
             var v = ds.wfValues ? ds.wfValues[i] : ds.data[i];   // thác nước: ghi số của bước, không phải [đầu, cuối]
             if (v === null || v === undefined || v === 0) return;
-            if (o.peaks && !isPeak(ds.data, i)) return;
-            drawAt(pt, v, ds.labelBox, ds.labelKind);
+            if (peaks && !pick(ds.data, i)) return;
+            drawAt(pt, v, ds.labelBox, ds.labelKind, isLine);
           });
         });
       }
@@ -978,9 +1010,9 @@ TEMPLATE = r"""<!DOCTYPE html>
     var isPie = c.type === 'pie' || c.type === 'doughnut';
     var hz = !!c.horizontal && c.type === 'bar';
     var wrap = el('div', 'chart'), outer = wrap, rowH = m.series.length > 1 ? 30 : (c.frame ? 26 : 24);
-    if (hz && c.frame) {   // cột ngang trong khung: canvas cao theo số dòng, khung tự cuộn dọc
+    if (hz && c.frame) {   // cột ngang trong khung: canvas cao theo số dòng (+ chỗ cho trục giá trị), khung tự cuộn dọc
       outer = el('div', 'vscroll'); outer.appendChild(wrap);
-      wrap.style.height = (m.labels.length * rowH + 16) + 'px';
+      wrap.style.height = (m.labels.length * rowH + 40) + 'px';
     } else if (hz) wrap.style.height = Math.max(c.height || 240, m.labels.length * rowH + 60) + 'px';
     else if (c.height && !c.frame) wrap.style.height = c.height + 'px';
     var canvas = el('canvas');
@@ -991,9 +1023,9 @@ TEMPLATE = r"""<!DOCTYPE html>
 
     var ink = cssv('--ink'), muted = cssv('--muted'), panel = cssv('--panel'), line = cssv('--line');
     var kind = m.format;
-    var labelled = m.series.filter(function (s) { return !(c.type === 'bar' && s.prev); }).length;
-    var points = m.stacked ? m.labels.length : m.labels.length * labelled;
-    var showLabels = !isPie && (c.labels !== undefined ? !!c.labels : points <= 40);
+    // Mọi biểu đồ cột / đường đều ghi số (trừ khi khai báo labels: false); dày quá thì plugin
+    // tự xoay chữ hoặc chỉ ghi đỉnh / đáy.
+    var showLabels = !isPie && c.labels !== false;
     function onY2(s) { return !isPie && !hz && !!s.col && (c.y2 || []).indexOf(s.col) >= 0; }
     function y2Scales(xAxis, yAxis) {
       if (!(c.y2 || []).length) return { x: xAxis, y: yAxis };
@@ -1018,7 +1050,8 @@ TEMPLATE = r"""<!DOCTYPE html>
         var ds = { label: s.name, data: s.values, borderColor: s.color, backgroundColor: s.color,
           tension: 0.25, cubicInterpolationMode: 'monotone', spanGaps: true,
           borderWidth: s.dash ? 1.5 : 2, pointRadius: s.dash ? 0 : (m.labels.length > 45 ? 0 : 3),
-          borderDash: s.dash || (s.prev ? [5, 4] : []), labelColor: s.prev ? muted : ink, noLabel: !!s.dash };
+          borderDash: s.dash || (s.prev ? [5, 4] : []), labelColor: s.prev ? muted : ink, noLabel: !!s.dash,
+          isPrev: !!s.prev };
         if (asLine) { ds.type = 'line'; ds.order = 0; ds.labelColor = s.color; ds.labelBox = hexAlpha(panel, 0.88); }
         if (onY2(s)) { ds.yAxisID = 'y1'; ds.labelKind = c.y2_format || 'number'; }
         return ds;
@@ -1074,9 +1107,14 @@ TEMPLATE = r"""<!DOCTYPE html>
     var valAxis = { stacked: m.stacked, beginAtZero: fromZero, border: { display: false },
       grid: { display: false },   // bỏ lưới gióng ngang cho thoáng; giá trị đã ghi trên cột/điểm
       ticks: { color: muted, padding: 6, callback: function (v) { return F.axis(kind, v); } } };
-    if (hz) { valAxis.display = false; }
+    if (hz) {   // cột ngang: hiện trục giá trị (0, 10M, 20M…); trong khung cuộn thì đặt trên đầu cho thấy ngay
+      valAxis.position = c.frame ? 'top' : 'bottom';
+      valAxis.border = { color: line };
+      valAxis.ticks.maxTicksLimit = 6;
+    }
     if (fromZero) {
-      valAxis.grace = '10%';
+      // cột dọc dày (nhãn số xoay dọc trên đầu cột) cần thêm khoảng trống phía trên
+      valAxis.grace = !hz && c.type === 'bar' && showLabels && m.labels.length > 15 ? '28%' : '10%';
     } else {
       var lo = Infinity, hi = -Infinity;
       m.series.forEach(function (s) { s.values.forEach(function (v) { if (ok(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }); });

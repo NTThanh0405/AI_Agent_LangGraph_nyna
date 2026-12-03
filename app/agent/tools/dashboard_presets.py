@@ -31,7 +31,9 @@ import math
 from datetime import date, datetime, timedelta
 
 MAX_PERIOD_DAYS = 92          # kỳ dài nhất (kỳ trước cũng dài bằng)
-MAX_DATASET_ROWS = 20_000     # số dòng tối đa của một dataset trang mẫu (create_dashboard cũng dùng)
+MAX_DATASET_ROWS = 60_000     # số dòng tối đa của một dataset trang mẫu (create_dashboard cũng dùng);
+                              # trang Sản phẩm (ngày × cửa hàng × nền tảng × món) cả tháng đã quá 20.000
+CUSTOM_DATASET_ROWS = 10_000  # số dòng tối đa của dataset_sql tự viết (một tab)
 HISTORY_WEEKS = 4             # biểu đồ "theo tuần" lấy ít nhất 4 tuần gần nhất
 
 HOURS = [f"{h:02d}:00" for h in range(24)]
@@ -684,7 +686,7 @@ PRESETS = {
             {"title": "Doanh thu và số đơn theo giờ", "type": "bar", "x": "gio", "x_values": HOURS,
              "x_format": "hour", "y": ["doanh_thu", "so_don"], "line_y": ["so_don"], "y2": ["so_don"],
              "y2_format": "number", "y_labels": {"doanh_thu": "Doanh thu", "so_don": "Số đơn"},
-             "y_colors": {"so_don": ["#8E1B22", "#F08A90"]}, "where": {"loai": "nt"}, "labels": False,
+             "y_colors": {"so_don": ["#8E1B22", "#F08A90"]}, "where": {"loai": "nt"},
              "frame": True, "span": 4},
             {"title": "Tỷ trọng doanh thu", "type": "doughnut", "x": "nen_tang", "y": ["doanh_thu"],
              "colors": _C_NT, "where": {"loai": "nt"}, "frame": True, "span": 3},
@@ -1079,7 +1081,7 @@ def describe_presets() -> str:
         "Ưu tiên: dùng báo cáo dựng sẵn (trang " + ", ".join(REPORT_PAGES) + ") và chỉ đưa d_from/d_to "
         f"(YYYY-MM-DD, tối đa {MAX_PERIOD_DAYS} ngày); kỳ trước tự lấy cùng độ dài ngay trước đó. "
         "Chỉ tự viết dataset_sql khi cần biến thể; khi đó giữ đúng tên cột bắt buộc, số đo phải cộng "
-        f"được, dưới {MAX_DATASET_ROWS} dòng."
+        f"được, dưới {CUSTOM_DATASET_ROWS} dòng."
     ]
     for name, p in PRESETS.items():
         lines = [f"## preset '{name}' — {p.get('title', name)}: {p['description']}"]

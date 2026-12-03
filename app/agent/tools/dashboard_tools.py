@@ -48,8 +48,9 @@ MAX_FILES = 500
 MAX_TOTAL_BYTES = 200 * 1024 * 1024
 CLEANUP_INTERVAL_SECONDS = 300
 MAX_DASHBOARDS = 6          # số tab tối đa trong một link
-MAX_DATASET_ROWS = 10_000   # số dòng dataset tối đa của MỘT tab (dữ liệu nhúng vào file)
-MAX_TOTAL_ROWS = 30_000     # tổng số dòng dataset của toàn bộ link
+MAX_DATASET_ROWS = P.CUSTOM_DATASET_ROWS   # số dòng dataset tự viết tối đa của MỘT tab (dữ liệu nhúng vào file)
+MAX_TOTAL_ROWS = 30_000     # tổng số dòng dataset tự viết của toàn bộ link
+PAGES_MAX_TOTAL_ROWS = 120_000   # tổng số dòng các trang có sẵn trong một link (mỗi trang tối đa P.MAX_DATASET_ROWS)
 
 
 class FilterSpec(BaseModel):
@@ -287,7 +288,7 @@ async def _build_pages(pages: list[str], d_from: date, d_to: date,
             if sql not in cache:
                 cache[sql] = await _fetch(conn, f"trang '{name}'", sql, P.MAX_DATASET_ROWS, user_id, role)
                 total += len(cache[sql][1])
-                if total > MAX_TOTAL_ROWS * 2:
+                if total > PAGES_MAX_TOTAL_ROWS:
                     raise _ChartError("dữ liệu các trang quá lớn, hãy chọn ít trang hơn hoặc thu hẹp khoảng thời gian")
             columns, rows = cache[sql]
             try:
