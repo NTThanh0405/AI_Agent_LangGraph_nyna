@@ -205,3 +205,55 @@ async def test_coder_gets_api_tools_only_when_api_scopes_exist(llms, api_scopes_
     await run(build_graph(ALL_TOOLS), "doanh thu house tuần này")
     assert f["coder"].bound == ["list_tables", "describe_table", "run_select_query",
                                 "list_business_apis", "call_business_api"]
+
+
+# ------------------------------------------------------------------ đường rẻ của coder (ready_tool)
+
+@pytest.fixture
+def fast_llm(monkeypatch):
+    """Model rẻ của coder (agents.yaml: coder.fast_model) cũng thay bằng LLM giả."""
+    holder = {}
+
+    def install(script):
+        holder["coder"] = FakeLLM(script)
+        monkeypatch.setattr(C, "get_fast_llm", lambda agent: holder[agent])
+        return holder["coder"]
+    return install
+
+
+@pytest.mark.asyncio
+async def test_ready_tool_question_runs_coder_on_fast_model_without_sql_examples(llms, fast_llm):
+    f = llms(
+        analyst=[AnalystOutput(question="x", intent="lookup", metrics=["tiêu hao NVL"], period_text="tháng 11",
+                               filters={"nvl": "Thìa nhựa", "store": "Trần Hưng Đạo"}, ready_tool="nvl_report")],
+        coder=[], designer=[], supervisor=[AIMessage(content="Thìa nhựa tiêu hao 120 cái")],
+    )
+    fast = fast_llm([AIMessage(content="usage_variance: Thìa nhựa 120 cái")])
+    out = await run(build_graph(ALL_TOOLS), "thìa nhựa ở trần hưng đạo tiêu hao bao nhiêu tháng 11")
+    assert out["brief"]["ready_tool"] == "nvl_report"
+    assert fast.calls and not f["coder"].calls          # cả vòng chạy bằng model rẻ
+    sys_text = C.extract_text(fast.calls[0][0].content)
+    assert "Quy tắc bắt buộc khi viết SQL" in sys_text   # phần quy tắc của sql_examples.md vẫn có
+    assert "## 1. Tổng quan KPI" not in sys_text          # nhưng không gửi các ví dụ SQL dài
+    assert "Khối KHO NVL" in sys_text                     # câu kho NVL: có tri thức kho
+    assert out["messages"][-1].content.startswith("Thìa nhựa")
+
+
+@pytest.mark.asyncio
+async def test_ready_tool_non_nvl_skips_nvl_context(llms, fast_llm):
+    llms(analyst=[AnalystOutput(question="x", intent="lookup", period_text="tháng này", ready_tool="business_snapshot")],
+         coder=[], designer=[], supervisor=[AIMessage(content="ok")])
+    fast = fast_llm([AIMessage(content="snapshot")])
+    await run(build_graph(ALL_TOOLS), "doanh thu tháng này")
+    assert "Khối KHO NVL" not in C.extract_text(fast.calls[0][0].content)
+
+
+@pytest.mark.asyncio
+async def test_without_ready_tool_coder_uses_main_model_with_sql_examples(llms, fast_llm):
+    f = llms(analyst=[AnalystOutput(question="x", intent="lookup", ready_tool="khong_co_tool_nay")],
+             coder=[AIMessage(content="n")], designer=[], supervisor=[AIMessage(content="ok")])
+    fast = fast_llm([])
+    out = await run(build_graph(ALL_TOOLS), "top món theo cửa hàng")
+    assert out["brief"]["ready_tool"] is None            # tên lạ bị bỏ, không làm hỏng bản tóm tắt
+    assert f["coder"].calls and not fast.calls
+    assert "## 1. Tổng quan KPI" in C.extract_text(f["coder"].calls[0][0].content)

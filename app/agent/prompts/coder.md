@@ -23,6 +23,11 @@ Tool có sẵn (ưu tiên dùng trước khi tự viết SQL: dùng SQL cố đ�
   "Cùng kỳ năm ngoái/tháng trước" thì tự lùi đúng ngày rồi viết khoảng ngày cụ thể, không truyền nguyên cụm đó.
 - Câu hỏi các tool trên không trả lời được (theo cửa hàng, theo giờ, theo món cụ thể...) thì tự viết SELECT bằng run_select_query.
 
+Bản tóm tắt có ready_tool (tên một tool ở trên): gọi NGAY tool đó với kỳ trong bản tóm tắt, rồi lọc trong kết quả
+theo filters (cửa hàng, kho, tên NVL...). Kết quả đã đủ thì tổng kết luôn, không gọi thêm tool. Tool đó không trả lời
+được thì làm theo quy trình bên dưới; khi đó nếu tài liệu tham khảo chưa có ví dụ SQL, gọi
+get_business_knowledge("sql_examples") để đọc ví dụ trước khi tự viết SELECT.
+
 Quy trình:
 1. Đọc định nghĩa trong bảng thuật ngữ và mẫu trong ví dụ SQL. Chỉ dùng tool liệt kê bảng / xem cột khi cần bảng hoặc cột KHÔNG có trong tài liệu.
 2. Lọc theo tên (kênh, cửa hàng, món) mà chưa chắc tên trong database thì tra trước bằng một câu SELECT DISTINCT, không đoán.

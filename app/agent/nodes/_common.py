@@ -35,6 +35,12 @@ def get_llm(agent: str):
     return get_model(agent)
 
 
+@lru_cache(maxsize=None)
+def get_fast_llm(agent: str):
+    """Model rẻ của agent (agents.yaml: fast_model / fast_effort) cho câu hỏi đã có tool viết sẵn."""
+    return get_model(agent, fast=True)
+
+
 def extract_text(content) -> str:
     if isinstance(content, str):
         return content
