@@ -13,6 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 MAX_RESULT_ROWS = 200  # khớp db_max_rows trong config.py
 MAX_CHART_POINTS = 500
+# Tool SQL viết sẵn có thể trả lời TRỌN một câu hỏi. Analyst đánh dấu (AnalysisBrief.ready_tool) thì Coder
+# chạy bằng model rẻ (agents.yaml: coder.fast_model) và không cần ví dụ SQL.
+READY_TOOLS = ("business_snapshot", "compare_periods", "analyze_trend", "explain_change", "nvl_report")
 
 
 class _Base(BaseModel):
@@ -37,6 +40,15 @@ class AnalysisBrief(_Base):
     # Rỗng = báo cáo đầy đủ 5 trang chính; ["custom"] = yêu cầu không khớp trang nào (Designer tự khai báo).
     dashboard_pages: list[str] = Field(default_factory=list, max_length=8)
     notes: str = Field(default="", max_length=1000)        # lưu ý nghiệp vụ (ngày lễ, khuyến mãi...)
+    ready_tool: Optional[str] = None                       # một trong READY_TOOLS, hoặc None = cần tự viết SQL
+
+    @field_validator("ready_tool", mode="before")
+    @classmethod
+    def _known_ready_tool(cls, v):
+        """Tên lạ (LLM viết sai) -> None (đi đường Sonnet như cũ) thay vì làm hỏng cả bản tóm tắt."""
+        if isinstance(v, str) and v.strip().lower() in READY_TOOLS:
+            return v.strip().lower()
+        return None
 
     @field_validator("dashboard_pages")
     @classmethod

@@ -6,18 +6,24 @@
 # Tên model: khớp mã API của Anthropic (claude-sonnet-5-5, claude-haiku-5-5).
 #
 # NGUYÊN TẮC CHỌN MODEL (giảm chi phí):
-#   - Sonnet: việc mà sai là sai số liệu / sai câu trả lời cuối (coder, supervisor).
-#   - Haiku : việc có khuôn mẫu, đầu ra ngắn (analyst, designer, nhận xét báo cáo).
+#   - Sonnet: việc mà sai là sai số liệu (coder khi phải TỰ VIẾT SQL).
+#   - Haiku : việc có khuôn mẫu, đầu ra ngắn (analyst, designer, câu trả lời cuối, nhận xét báo cáo),
+#             và coder khi câu hỏi đã có tool SQL viết sẵn (fast_model bên dưới).
 # KHÔNG đặt temperature: Claude 5.5 trả lỗi 400 nếu temperature khác mặc định -> để null.
+#
+# effort (tuỳ chọn): mức "suy nghĩ" của model = low | medium | high | xhigh | max. Token suy nghĩ tính tiền
+# như token đầu ra và nằm trong max_tokens. Bỏ trống = mặc định của model (Sonnet 5.5: high, Haiku 5.5: medium).
+# Không đặt effort cho analyst/reviewer (dùng structured output).
 
 default:
   temperature: null     # giữ null, đừng đặt số
   max_tokens: 2048      # mặc định thấp để khỏi tốn; agent nào cần nhiều thì ghi riêng bên dưới
 
 agents:
-  supervisor:           # điều phối + tổng hợp câu trả lời cuối, không có tool dữ liệu
+  supervisor:           # viết câu trả lời cuối (node chat) từ số liệu đã có; điều phối do code làm, không gọi LLM
     enabled: true
-    model: claude-sonnet-5-5    # thử claude-haiku-5-5 sau khi có bộ câu hỏi đánh giá
+    model: claude-haiku-5-5     # chỉ diễn đạt số đã có. Câu trả lời kém thì trả về claude-sonnet-5-5
+    effort: medium      # Haiku: medium chỉ tốn thêm ~10 đ/câu, ít chép sai số hơn low
     max_steps: 1        # số vòng tool tối đa mỗi lần được gọi
     timeout_seconds: 45
     max_tokens: 3000    # câu trả lời cuối có bảng số liệu
@@ -29,9 +35,15 @@ agents:
     timeout_seconds: 45
     max_tokens: 1500
 
-  coder:                # viết/chạy SQL: sai là sai số liệu -> giữ Sonnet
+  coder:                # viết/chạy SQL: sai là sai số liệu -> giữ Sonnet khi phải tự viết SQL
     enabled: true
     model: claude-sonnet-5-5
+    effort: medium      # SQL tự viết cần suy nghĩ; low thì rẻ hơn nhưng dễ sai SQL phức tạp
+    # Câu hỏi Analyst đánh dấu ready_tool (một tool SQL viết sẵn trả lời trọn: business_snapshot,
+    # compare_periods, analyze_trend, explain_change, nvl_report) thì coder chạy bằng model này,
+    # và không gửi kèm sql_examples.md. Xoá 2 dòng dưới để mọi câu đều chạy Sonnet như trước.
+    fast_model: claude-haiku-5-5
+    fast_effort: medium # đọc bảng nhiều dòng (kho × NVL) cần kỹ; low dễ lấy nhầm dòng
     max_steps: 6
     timeout_seconds: 60
     max_tokens: 3000

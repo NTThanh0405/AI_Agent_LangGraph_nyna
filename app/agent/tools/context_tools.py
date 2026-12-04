@@ -1,6 +1,6 @@
 # app/agent/tools/context_tools.py
 # Tool lấy tri thức nghiệp vụ cho agent (KHÔNG chạm database):
-#   get_business_knowledge : bảng thuật ngữ / bối cảnh doanh nghiệp (knowledge/*.md)
+#   get_business_knowledge : bảng thuật ngữ / bối cảnh doanh nghiệp / ví dụ SQL (knowledge/*.md)
 #   get_period_events      : ngày lễ, khuyến mãi, thay đổi vận hành trong một kỳ (knowledge/calendar.yaml)
 #   get_business_targets   : mục tiêu của một kỳ (config/targets.yaml, chia đều theo ngày)
 # Lỗi trả về dạng chữ để LLM tự xử lý, không làm sập lượt chạy.
@@ -16,14 +16,18 @@ from app.agent.tools._queries import KPI_METRICS, METRIC_LABELS, fmt_metric
 
 
 @tool
-def get_business_knowledge(topic: Literal["glossary", "business_context"]) -> str:
+def get_business_knowledge(topic: Literal["glossary", "business_context", "sql_examples"]) -> str:
     """Lấy tài liệu nghiệp vụ của doanh nghiệp.
 
     topic = "glossary": định nghĩa chỉ số (doanh thu, số đơn, AOV, khách mới/quay lại, kênh bán...).
     topic = "business_context": nguồn dữ liệu, bảng chính, quy ước thời gian, cách đọc biến động.
+    topic = "sql_examples": quy tắc và câu SQL mẫu đã kiểm chứng; đọc trước khi tự viết SELECT nếu tài liệu
+    tham khảo chưa có ví dụ SQL.
     Gọi khi cần chắc chắn cách tính một chỉ số trước khi trả lời hoặc giải thích số liệu.
     """
-    text = knowledge.glossary() if topic == "glossary" else knowledge.business_context()
+    loaders = {"glossary": knowledge.glossary, "business_context": knowledge.business_context,
+               "sql_examples": knowledge.sql_examples}
+    text = loaders.get(topic, knowledge.business_context)()
     return text or "Chưa có tài liệu cho mục này."
 
 

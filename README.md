@@ -93,10 +93,10 @@ Telegram (boss / manager / staff)
 | Bước | Node | Việc làm | Model mặc định |
 |---|---|---|---|
 | 1 | `supervisor` | Điều phối bằng luật, **không gọi LLM**. Câu chào hỏi đi thẳng tới `chat`; "báo cáo hôm nay" dựng ngay báo cáo như bản 7h sáng | — |
-| 2 | `analyst` | Đổi câu hỏi thành `AnalysisBrief` (intent, chỉ số, chiều, bộ lọc, cụm thời gian). Cụm thời gian được `periods.py` đổi ra ngày | Haiku |
-| 3 | `coder` | Lấy số liệu: ưu tiên tool phân tích dùng SQL viết sẵn (`business_snapshot`, `compare_periods`, `analyze_trend`, `explain_change`; kho NVL: `nvl_report`), không đủ thì tự viết `SELECT` | Sonnet |
+| 2 | `analyst` | Đổi câu hỏi thành `AnalysisBrief` (intent, chỉ số, chiều, bộ lọc, cụm thời gian, `ready_tool`). Cụm thời gian được `periods.py` đổi ra ngày | Haiku |
+| 3 | `coder` | Lấy số liệu: ưu tiên tool phân tích dùng SQL viết sẵn (`business_snapshot`, `compare_periods`, `analyze_trend`, `explain_change`; kho NVL: `nvl_report`), không đủ thì tự viết `SELECT`. Câu có `ready_tool` (một tool viết sẵn trả lời trọn) chạy bằng `fast_model` và không gửi kèm ví dụ SQL | Sonnet (tự viết SQL) / Haiku (`ready_tool`) |
 | 4 | `designer` | Chỉ chạy khi cần biểu đồ/dashboard: gọi `create_dashboard`, trả link | Haiku |
-| 5 | `chat` | Soạn câu trả lời cuối bằng tiếng Việt từ dữ liệu đã thu thập (prompt `supervisor.md`) | Sonnet |
+| 5 | `chat` | Soạn câu trả lời cuối bằng tiếng Việt từ dữ liệu đã thu thập (prompt `supervisor.md`, model của `supervisor`) | Haiku |
 
 Chống lặp: tổng số lần chuyển giữa các agent tối đa `max_handoffs` (8); mỗi worker tối đa `max_steps` vòng tool.
 Lượt lỗi, quá giờ hoặc quá bước thì phiên bị xoá để không để lại hội thoại dở dang.
@@ -586,7 +586,7 @@ CLOUDFLARED_IMAGE_TAG=latest         # nên ghim phiên bản đang chạy ổn
 
 | File | Nội dung | Khi sửa |
 |---|---|---|
-| `config/agents.yaml` | Model, `max_steps`, timeout, `max_tokens` từng agent; `max_handoffs` | Restart |
+| `config/agents.yaml` | Model, `effort`, `max_steps`, timeout, `max_tokens` từng agent; `coder.fast_model` / `fast_effort` (đường rẻ khi có `ready_tool`); `max_handoffs` | Restart |
 | `config/scopes.yaml` | Khối dữ liệu, quyền mặc định theo role, connector API (mẫu) | Restart |
 | `config/reports.yaml` | Mẫu báo cáo sáng trong git (`managers: {}`) | — |
 | `config/reports.local.yaml` | Báo cáo sáng thật: ai nhận (Telegram ID), mục nào, mấy giờ (không commit) | Tự nạp trong 1 phút (tạo lần đầu: restart) |
