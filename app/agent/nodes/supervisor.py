@@ -2,8 +2,10 @@
 # Điều phối: quyết định agent tiếp theo sau mỗi bước. KHÔNG gọi LLM và KHÔNG có tool dữ liệu
 # (nhanh, rẻ, đoán được); phần tổng hợp câu trả lời cuối do node `chat` làm.
 #
-#   chào hỏi / "báo cáo hôm nay"  -> đường tắt (router_rules)
-#   analyst -> coder -> (designer nếu cần biểu đồ/dashboard) -> chat
+#   chào hỏi / "báo cáo hôm nay" / "dashboard [tổng quan] [tuần này|trước...]" -> đường tắt (router_rules)
+#   analyst -> dashboard (code, không LLM) -> END          yêu cầu chỉ là dashboard (intent "dashboard")
+#   analyst -> dashboard -> coder -> chat                   câu hỏi số liệu có kèm biểu đồ
+#   analyst -> coder -> chat                                câu hỏi số liệu
 #   analyst báo intent "other" (không cần dữ liệu) -> chat luôn
 # Quá max_handoffs thì chuyển thẳng sang chat để chốt câu trả lời bằng những gì đã có.
 
@@ -30,10 +32,12 @@ def decide_next(state: dict, cfg: AgentsConfig) -> str:
         return "analyst"
     if brief.get("intent") == "other":
         return "chat"
+    if wants_visual(brief) and not state.get("dashboard_done"):
+        return "dashboard"
+    if brief.get("intent") == "dashboard":  # node dashboard đã viết câu trả lời cuối, không cần LLM nữa
+        return END_MARK
     if not state.get("coder_done"):
         return "coder"
-    if wants_visual(brief) and cfg.get("designer").enabled and not state.get("designer_done"):
-        return "designer"
     return "chat"
 
 
@@ -50,6 +54,9 @@ async def supervisor_node(state: dict, config: RunnableConfig) -> dict:
             text = await router_rules.build_report_text(str(cfgv.get("user_id") or state.get("user_id")),
                                                         cfgv.get("user_role") or state.get("user_role") or "")
             return {**update, "next_agent": END_MARK, "messages": [AIMessage(content=text)]}
+        if rule == "dashboard":  # dựng ngay bằng code, bỏ qua cả Analyst: lượt này không tốn token
+            brief = router_rules.dashboard_brief(last_human_text(state["messages"]))
+            return {**update, "next_agent": "dashboard", "brief": brief}
 
     return {**update, "next_agent": decide_next(state, load_agents_config())}
 

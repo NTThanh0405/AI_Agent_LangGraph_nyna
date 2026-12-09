@@ -2,12 +2,17 @@
 # Luật cứng đường tắt, KHÔNG gọi LLM: câu quen thuộc được xử lý ngay.
 #   "báo cáo hôm nay/hôm qua/sáng"  -> dựng đúng báo cáo như bản gửi 7h sáng (reports/builder.py)
 #   chào hỏi / cảm ơn              -> đi thẳng tới câu trả lời, bỏ qua bước phân tích
+#   "dashboard [tổng quan|doanh thu] [tuần/tháng này|trước]" (cả lệnh /dashboard không kèm gì)
+#                                   -> dựng trang tong_quan bằng code, bỏ qua cả Analyst (không tốn token)
 # builder.py được import TRONG hàm để agent không import reports ở cấp module (tránh vòng import).
 
 import logging
 import re
 import unicodedata
 from typing import Optional
+
+from app.agent.contracts import AnalysisBrief
+from app.agent.periods import PeriodError, resolve_period
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +26,15 @@ _SMALLTALK_RE = re.compile(
     r"^(xin chao|chao|chao ban|chao bot|hello|hi|hey|alo|cam on|cam on ban|thanks|thank you|ok|oke|okie)$"
 )
 
-MSG_NO_REPORT = "Mình chưa dựng được báo cáo lúc này (có thể bạn chưa có quyền xem các mục báo cáo hoặc dữ liệu đang lỗi). Bạn thử lại sau nhé."
+# Câu chỉ xin dashboard tổng quan: "dashboard", "tạo dashboard tổng quan tuần trước", "cho tôi xem dashboard tháng này"
+_DASHBOARD_RE = re.compile(
+    r"^(tao |xem |gui |lam |mo )?(cho (minh|toi|em) )?(xem |gui )?dashboard( tong quan| doanh thu)?"
+    r"(?: (?P<period>(?:tuan|thang) (?:nay|truoc)))?( di| nhe)?$"
+)
+_PERIOD_TEXT = {"tuan nay": "tuần này", "tuan truoc": "tuần trước", "thang nay": "tháng này", "thang truoc": "tháng trước"}
+DASHBOARD_SHORTCUT_PAGES = ["tong_quan"]
+
+MSG_NO_REPORT ="Mình chưa dựng được báo cáo lúc này (có thể bạn chưa có quyền xem các mục báo cáo hoặc dữ liệu đang lỗi). Bạn thử lại sau nhé."
 
 
 def _normalize(text: str) -> str:
@@ -32,8 +45,8 @@ def _normalize(text: str) -> str:
 
 
 def match_rule(text: str) -> Optional[str]:
-    """Trả "report" | "smalltalk" | None. Chỉ khớp khi CẢ câu là câu quen (câu dài có thêm yêu cầu thì
-    đi qua agent như bình thường)."""
+    """Trả "report" | "smalltalk" | "dashboard" | None. Chỉ khớp khi CẢ câu là câu quen (câu dài có thêm
+    yêu cầu thì đi qua agent như bình thường)."""
     t = _normalize(text or "")
     if not t:
         return None
@@ -41,7 +54,26 @@ def match_rule(text: str) -> Optional[str]:
         return "report"
     if _SMALLTALK_RE.match(t):
         return "smalltalk"
+    if _DASHBOARD_RE.match(t):
+        return "dashboard"
     return None
+
+
+def dashboard_brief(text: str) -> dict:
+    """Bản tóm tắt cho đường tắt dashboard (thay cho Analyst): trang tổng quan + kỳ trong câu
+    (không nói kỳ = tuần trọn vẹn gần nhất, do node dashboard tự chọn)."""
+    q = (text or "").strip()[:2000] or "dashboard"
+    m = _DASHBOARD_RE.match(_normalize(text or ""))
+    start = end = None
+    if m and m.group("period"):
+        try:
+            p = resolve_period(_PERIOD_TEXT[m.group("period")])
+            start, end = p.start, p.end
+        except PeriodError:
+            pass
+    brief = AnalysisBrief(question=q, intent="dashboard", needs_dashboard=True,
+                          dashboard_pages=DASHBOARD_SHORTCUT_PAGES, period_start=start, period_end=end)
+    return brief.model_dump(mode="json")
 
 
 async def build_report_text(user_id: str, role: str) -> str:

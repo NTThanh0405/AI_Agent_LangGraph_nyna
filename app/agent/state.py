@@ -1,7 +1,7 @@
 # app/agent/state.py
-# State chạy xuyên suốt graph v2 (supervisor + analyst/coder/designer + chat).
+# State chạy xuyên suốt graph v2 (supervisor + analyst/coder + dashboard + chat).
 # `messages` CHỈ chứa hội thoại thật (người dùng và câu trả lời cuối), được checkpoint lưu giữa các lượt.
-# Vòng tool của từng worker nằm riêng trong coder_messages / designer_messages và bị xoá đầu mỗi lượt,
+# Vòng tool của coder nằm riêng trong coder_messages và bị xoá đầu mỗi lượt,
 # nên lịch sử không bao giờ có tool_use dở dang. Các trường còn lại là điều phối trong MỘT lượt hỏi
 # và được runner đặt lại bằng new_turn_state().
 
@@ -29,16 +29,14 @@ class AgentState(TypedDict, total=False):
 
     # ---- điều phối trong một lượt ----
     brief: Optional[dict[str, Any]]      # AnalysisBrief.model_dump(mode="json")
-    next_agent: Optional[str]            # analyst | coder | designer | chat | end
+    next_agent: Optional[str]            # analyst | coder | dashboard | chat | end
     handoffs: int                        # số lần supervisor đã chạy trong lượt (chống lặp vô hạn)
     coder_done: bool
-    designer_done: bool
     coder_steps: int
-    designer_steps: int
     coder_notes: Optional[str]           # tổng kết của Coder: SQL đã dùng + số liệu chính
-    designer_notes: Optional[str]
     coder_messages: Annotated[list[AnyMessage], loop_reducer]
-    designer_messages: Annotated[list[AnyMessage], loop_reducer]
+    dashboard_done: bool                 # node dashboard (code, không LLM) đã chạy
+    dashboard_notes: Optional[str]       # link + kỳ của dashboard, hoặc lý do không dựng được
 
 
 def new_turn_state(user_id: str, role: str, human_message) -> dict:
@@ -51,11 +49,9 @@ def new_turn_state(user_id: str, role: str, human_message) -> dict:
         "next_agent": None,
         "handoffs": 0,
         "coder_done": False,
-        "designer_done": False,
         "coder_steps": 0,
-        "designer_steps": 0,
         "coder_notes": None,
-        "designer_notes": None,
         "coder_messages": [RESET],
-        "designer_messages": [RESET],
+        "dashboard_done": False,
+        "dashboard_notes": None,
     }

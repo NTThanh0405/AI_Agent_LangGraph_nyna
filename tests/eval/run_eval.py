@@ -3,7 +3,7 @@
 # Đánh giá chất lượng trả lời của agent bằng bộ câu hỏi mẫu (questions.yaml).
 # CÓ GỌI Claude và PostgreSQL THẬT -> TỐN CHI PHÍ. Không chạy trong `pytest` (tên file không bắt đầu bằng test_).
 #
-# Mỗi câu hỏi được chạy qua graph v2 (supervisor -> analyst -> coder -> designer -> chat) và chấm:
+# Mỗi câu hỏi được chạy qua graph v2 (supervisor -> analyst -> coder/dashboard -> chat) và chấm:
 #   - ĐÚNG/SAI câu trả lời: so với số liệu thật lấy từ file SQL trong app/agent/queries/, cụm bắt buộc,
 #     cụm cấm, link dashboard, không bịa số tiền khi bị từ chối; tuỳ chọn thêm LLM chấm (--judge).
 #   - ROUTE: các node đã chạy có đúng đường mong đợi không, intent và khoảng ngày trong brief có đúng không.
@@ -355,8 +355,7 @@ async def run_v2(graph, case: Case, thread: str) -> RunOutput:
             continue
         out = RunOutput(
             answer=answer, nodes=nodes, brief=state.get("brief"),
-            tools=[m.name for k in ("coder_messages", "designer_messages") for m in state.get(k) or []
-                   if type(m).__name__ == "ToolMessage"],
+            tools=[m.name for m in state.get("coder_messages") or [] if type(m).__name__ == "ToolMessage"],
             latency_s=round(time.monotonic() - started, 2), usage=tracker.calls, error=err,
         )
     return out
@@ -373,7 +372,7 @@ SINGLE_PREFACE = (
 def _single_prompt() -> str:
     from app.agent.prompts import load_prompt
     ttl = str(_settings().dashboard_ttl_hours)
-    parts = [load_prompt("supervisor").replace("{ttl_hours}", ttl), load_prompt("coder"), load_prompt("designer")]
+    parts = [load_prompt("supervisor").replace("{ttl_hours}", ttl), load_prompt("coder")]
     return SINGLE_PREFACE + "\n\n---\n\n" + "\n\n---\n\n".join(parts)
 
 
@@ -385,8 +384,11 @@ async def run_single(case: Case, model: str, max_steps: int) -> RunOutput:
     from app.agent import knowledge, runner
     from app.agent.nodes import _common as C
     from app.agent.nodes._worker import FORCE_FINISH
-    from app.agent.tools import ALL_TOOLS
+    from app.agent.tools import ALL_TOOLS as _GRAPH_TOOLS
+    from app.agent.tools.dashboard_tools import create_dashboard
 
+    # bản 1 agent tự gọi create_dashboard (graph v2 dựng dashboard bằng code, không có tool này)
+    ALL_TOOLS = [*_GRAPH_TOOLS, create_dashboard]
     s = _settings()
     by_name = {t.name: t for t in ALL_TOOLS}
     base_llm = ChatAnthropic(model=model, api_key=s.anthropic_api_key, max_tokens=4096,
@@ -501,7 +503,7 @@ class Check:
 
 def route_of(nodes: list[str]) -> str:
     s = set(nodes)
-    if "designer" in s:
+    if "dashboard" in s:
         return "visual"
     if "coder" in s:
         return "data"
@@ -798,7 +800,7 @@ async def main_async(args) -> int:
     agents_cfg = load_agents_config()
     single_model = args.single_model or agents_cfg.get("supervisor").model
     single_steps = args.single_max_steps or (
-        agents_cfg.get("coder").max_steps + agents_cfg.get("designer").max_steps
+        agents_cfg.get("coder").max_steps + 4
     )
     variants = ["v2"] + (["single"] if args.compare else [])
     print(f"Chạy {len(cases)} case × {args.repeat} lần × {len(variants)} bản ({', '.join(variants)}). "

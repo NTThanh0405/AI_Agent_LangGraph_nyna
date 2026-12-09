@@ -7,7 +7,7 @@
 #
 # NGUYÊN TẮC CHỌN MODEL (giảm chi phí):
 #   - Sonnet: việc mà sai là sai số liệu (coder khi phải TỰ VIẾT SQL).
-#   - Haiku : việc có khuôn mẫu, đầu ra ngắn (analyst, designer, câu trả lời cuối, nhận xét báo cáo),
+#   - Haiku : việc có khuôn mẫu, đầu ra ngắn (analyst, câu trả lời cuối, nhận xét báo cáo),
 #             và coder khi câu hỏi đã có tool SQL viết sẵn (fast_model bên dưới).
 # KHÔNG đặt temperature: Claude 5.5 trả lỗi 400 nếu temperature khác mặc định -> để null.
 #
@@ -48,12 +48,8 @@ agents:
     timeout_seconds: 60
     max_tokens: 3000
 
-  designer:             # biểu đồ, dashboard
-    enabled: true
-    model: claude-haiku-5-5
-    max_steps: 4
-    timeout_seconds: 60
-    max_tokens: 6000    # JSON của dashboard nhiều biểu đồ cần chỗ
+  # Không còn agent designer: dashboard dựng bằng CODE từ trang có sẵn + SQL viết sẵn
+  # (app/agent/nodes/dashboard.py), không gọi LLM nên không tốn token cho phần dựng dashboard.
 
   reviewer:             # tuỳ chọn: soát câu trả lời cuối trước khi gửi (app/agent/nodes/reviewer.py)
     enabled: false      # đổi thành true rồi restart agent để bật

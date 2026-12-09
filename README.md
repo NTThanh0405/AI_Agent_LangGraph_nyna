@@ -35,13 +35,13 @@ kèm số liệu hoặc gửi link dashboard. Mỗi sáng bot tự gửi **báo 
 ## Tính năng
 
 - **Hỏi đáp bằng tiếng Việt tự nhiên** qua Telegram, chỉ chat riêng, chỉ người có trong danh sách.
-- **Nhiều agent chuyên trách** (LangGraph): Analyst hiểu câu hỏi, Coder viết và chạy SQL, Designer dựng dashboard,
-  bước cuối soạn câu trả lời. Mỗi agent có model, số bước và timeout riêng (`config/agents.yaml`).
+- **Nhiều agent chuyên trách** (LangGraph): Analyst hiểu câu hỏi, Coder viết và chạy SQL, bước cuối soạn câu trả lời.
+  Dashboard dựng bằng code từ trang mẫu + SQL viết sẵn, **không tốn token LLM**. Mỗi agent có model, số bước và timeout riêng (`config/agents.yaml`).
 - **Thời gian do code tính, không để LLM đoán**: "hôm qua", "tuần này", "tháng 10/2026", "từ 1/11 đến 5/11"...
   được đổi ra ngày bằng `app/agent/periods.py` (giờ Việt Nam, tuần bắt đầu thứ Hai).
-- **Dashboard HTML** dựng từ template cố định, gửi bằng link (Cloudflare Tunnel): 5 trang theo mẫu
-  (Tổng quan, Cửa hàng, Nền tảng, Sản phẩm, Hành vi khách hàng) + 2 trang bổ sung; có bộ lọc, so sánh kỳ trước,
-  heatmap, bảng chéo, tải CSV; sáng/tối theo máy người xem.
+- **Dashboard HTML** dựng từ template cố định, gửi bằng link (Cloudflare Tunnel): 5 trang chính
+  (Doanh thu, Cửa hàng, Nền tảng giao hàng, Sản phẩm, Hành vi khách hàng) + 3 trang bổ sung (Khách hàng & thành viên,
+  Đơn online, Kho NVL); có bộ lọc, so sánh kỳ trước, heatmap, bảng chéo, biểu đồ thác nước; sáng/tối theo máy người xem.
 - **Báo cáo sáng** cho boss và manager: SQL viết sẵn, không qua LLM; đúng giờ, không gửi trùng, gửi bù khi restart;
   so với mục tiêu tháng khai báo trong `config/targets.yaml`; gõ `/reply` để hỏi tiếp trong ngữ cảnh báo cáo.
 - **Kho NVL**: tồn kho, xuất hủy, hao hụt so với định mức, giá mua lệch, điều chuyển treo, độ phủ định mức,
@@ -50,7 +50,7 @@ kèm số liệu hoặc gửi link dashboard. Mỗi sáng bot tự gửi **báo 
 - **Phân quyền 3 tầng**: role (`boss`, `manager`, `staff`), cấp quản trị (`owner`, `admin`, thường) và
   **khối dữ liệu** cấp riêng cho nhân viên (có hạn dùng).
 - **An toàn**: chỉ `SELECT` (guard bằng sqlglot), kết nối PostgreSQL chỉ-đọc, che cột cá nhân của khách,
-  `statement_timeout`, giới hạn số dòng, rate limit, audit log.
+  `statement_timeout`, giới hạn số dòng, rate limit, audit log (câu hỏi, SQL, token, phản hồi 👍/👎).
 
 ---
 
@@ -68,10 +68,10 @@ Telegram (boss / manager / staff)
 │      ▼                                                                          │
 │ LangGraph (graph v2)                                                            │
 │   START ─► supervisor ─┬─► analyst ─────────────────────► supervisor            │
+│                        ├─► dashboard (code) ─────────────► supervisor            │
 │                        ├─► coder ◄──► coder_tools ───────► supervisor            │
-│                        ├─► designer ◄──► designer_tools ─► supervisor            │
 │                        ├─► chat ─► END        (soạn câu trả lời cuối)            │
-│                        └─► END                (đường tắt "báo cáo hôm nay")      │
+│                        └─► END                (báo cáo / dashboard đã xong)      │
 │      │                                                                          │
 │      ▼  guard.py (chỉ SELECT) + permissions.py (role + khối dữ liệu)             │
 │ PostgreSQL kinh doanh, schema dwh + nvl (role agent_readonly, chỉ đọc)          │
@@ -92,11 +92,11 @@ Telegram (boss / manager / staff)
 
 | Bước | Node | Việc làm | Model mặc định |
 |---|---|---|---|
-| 1 | `supervisor` | Điều phối bằng luật, **không gọi LLM**. Câu chào hỏi đi thẳng tới `chat`; "báo cáo hôm nay" dựng ngay báo cáo như bản 7h sáng | — |
+| 1 | `supervisor` | Điều phối bằng luật, **không gọi LLM**. Câu chào hỏi đi thẳng tới `chat`; "báo cáo hôm nay" dựng ngay báo cáo như bản 7h sáng; "dashboard", "dashboard tổng quan tuần trước/tháng này" (và `/dashboard` không kèm gì) dựng ngay trang tổng quan, bỏ qua cả Analyst | — |
 | 2 | `analyst` | Đổi câu hỏi thành `AnalysisBrief` (intent, chỉ số, chiều, bộ lọc, cụm thời gian, `ready_tool`). Cụm thời gian được `periods.py` đổi ra ngày | Haiku |
 | 3 | `coder` | Lấy số liệu: ưu tiên tool phân tích dùng SQL viết sẵn (`business_snapshot`, `compare_periods`, `analyze_trend`, `explain_change`; kho NVL: `nvl_report`), không đủ thì tự viết `SELECT`. Câu có `ready_tool` (một tool viết sẵn trả lời trọn) chạy bằng `fast_model` và không gửi kèm ví dụ SQL | Sonnet (tự viết SQL) / Haiku (`ready_tool`) |
-| 4 | `designer` | Chỉ chạy khi cần biểu đồ/dashboard: gọi `create_dashboard`, trả link | Haiku |
-| 5 | `chat` | Soạn câu trả lời cuối bằng tiếng Việt từ dữ liệu đã thu thập (prompt `supervisor.md`, model của `supervisor`) | Haiku |
+| 3' | `dashboard` | Chỉ chạy khi cần biểu đồ/dashboard, **không gọi LLM**: dựng các trang có sẵn (`brief.dashboard_pages`, kỳ trong brief) bằng SQL viết sẵn, trả link. Yêu cầu chỉ là dashboard thì node này viết luôn câu trả lời và kết thúc lượt (không qua Coder, không qua `chat`) | — |
+| 4 | `chat` | Soạn câu trả lời cuối bằng tiếng Việt từ dữ liệu đã thu thập + link dashboard nếu có (prompt `supervisor.md`, model của `supervisor`) | Haiku |
 
 Chống lặp: tổng số lần chuyển giữa các agent tối đa `max_handoffs` (8); mỗi worker tối đa `max_steps` vòng tool.
 Lượt lỗi, quá giờ hoặc quá bước thì phiên bị xoá để không để lại hội thoại dở dang.
@@ -122,7 +122,6 @@ Reviewer lỗi hoặc quá giờ thì không chặn câu trả lời.
 | coder | `nvl_report` | Kho NVL bằng các file `app/agent/queries/nvl_*.sql` (xem [Kho NVL](#kho-nvl)) |
 | coder | `get_period_events`, `get_business_targets`, `get_date_range`, `get_business_knowledge` | Tri thức: sự kiện trong kỳ, mục tiêu, đổi cụm thời gian, tài liệu nghiệp vụ |
 | coder | `list_tables`, `describe_table`, `get_sample_rows`, `run_select_query` | Tự viết `SELECT` khi tool trên không trả lời được; `list_tables` liệt kê cả `dwh` và `nvl` (lọc theo quyền) |
-| designer | `create_dashboard`, `list_dashboard_presets`, `list_tables`, `describe_table` | Dựng dashboard |
 
 Tool đọc database đều kiểm tra quyền của người hỏi. Mỗi lượt, system prompt ghi rõ vai trò và các khối dữ liệu
 người hỏi được xem ("Khối dữ liệu được xem: coffee (Nyna Coffee (iPOS)), nvl (Kho nguyên vật liệu (NVL))."). Cụm "cùng kỳ năm ngoái/tháng trước"
@@ -139,7 +138,7 @@ không được tự đoán: tool báo lỗi để agent truyền khoảng ngày
 ---
 
 Không có trong repo (nằm trong `.gitignore`, phải tự tạo): `.env`, `config/users_seed.yaml`, `config/reports.local.yaml`, `sql/` (script tạo role),
-`static/chart.umd.min.js`, `data/`.
+`data/`. Riêng `static/chart.umd.min.js` (Chart.js) **có** trong repo; các file khác trong `static/` bị bỏ qua.
 
 ---
 
@@ -152,7 +151,7 @@ Không có trong repo (nằm trong `.gitignore`, phải tự tạo): `.env`, `co
 | `/new` | Mọi người dùng | Bắt đầu cuộc trò chuyện mới |
 | `/sessions` | Mọi người dùng | Xem, chuyển hoặc xoá các cuộc trò chuyện |
 | `/tuan`, `/thang` | Mọi người dùng | Tình hình kinh doanh tuần này / tháng này (trong khối được xem) |
-| `/dashboard` | Mọi người dùng có khối dữ liệu trong database | Dashboard doanh thu tuần này |
+| `/dashboard [yêu cầu]` | Mọi người dùng có khối dữ liệu trong database | Không kèm gì: dashboard tổng quan tuần trọn vẹn gần nhất. Ghi thêm yêu cầu sau lệnh, ví dụ `/dashboard doanh thu tuần trước` |
 | `/quyen` | Mọi người dùng | Xem mình được xem những khối dữ liệu nào |
 
 **Báo cáo sáng** (role `boss` và `manager`):
@@ -252,7 +251,8 @@ Số liệu kho cập nhật theo lần nạp file, không liên tục như bán
   Câu trả lời luôn nêu ngưỡng đã dùng và lấy từ đâu.
 - Câu hỏi không khớp mục nào thì coder tự viết `SELECT` trên `nvl.*` (ví dụ 20–22 trong `sql_examples.md`).
 - "Giá vốn" luôn là giá vốn hệ thống tính trong `nvl` (bình quân gia quyền tháng), không dùng `dwh.fact_sale_items.cost_price`.
-- Chưa có trang dashboard cho kho NVL: trả lời bằng số liệu trong tin nhắn.
+- Dashboard kho: trang `kho_nvl` (tồn kho ngày cuối kỳ, nhập mua, tiêu hao định mức, hao hụt; xem [Dashboard](#dashboard)).
+  Câu hỏi kho chi tiết hơn (hao hụt theo kỳ kiểm kê, giá mua lệch, điều chuyển) thì trả lời bằng số liệu trong tin nhắn.
 
 ---
 
@@ -264,15 +264,19 @@ Khai báo trong `app/agent/tools/dashboard_presets.py`. Mỗi trang = bộ lọc
 
 | Trang (preset) | Nội dung |
 |---|---|
-| `tong_quan` — Tổng quan doanh thu NYNA | 4 KPI (Doanh thu Net, Số đơn, AOV, Số món/đơn) so với kỳ trước; doanh thu theo ngày, cửa hàng, nền tảng, giờ |
-| `cua_hang` — Cửa hàng | Số đơn, AOV, Số món/đơn theo cửa hàng; bảng chỉ số có ± kỳ trước và dòng Tổng |
-| `nen_tang` — Nền tảng | Bảng chỉ số theo nền tảng (tỉ trọng); doanh thu theo tuần của từng nền tảng (4 tuần); bảng chéo cửa hàng × nền tảng |
-| `san_pham` — Sản phẩm | Top 10 món bán chạy và bán thấp nhất; doanh thu theo nhóm món; bảng chéo nhóm món × nền tảng |
-| `hanh_vi` — Hành vi khách hàng | Heatmap số đơn theo thứ × giờ và cửa hàng × giờ; đơn trung bình mỗi giờ theo khung Sáng/Ngày/Đêm |
-| `hoi_vien` (bổ sung) | Khách hội viên, khách mới, tần suất mua, chi tiêu TB, theo hạng thẻ |
-| `don_online` (bổ sung) | Đơn online: số đơn, GMV, tỉ lệ huỷ, thời gian xác nhận theo ngày và nền tảng |
-| `kho_nvl` (bổ sung) — Kho nguyên vật liệu | Schema `nvl`: giá trị tồn kho (ngày cuối kỳ), số ngày tồn, nhập mua, tiêu hao định mức, tỷ lệ hao hụt (hủy ÷ tiêu hao ĐM), NVL tồn âm; nhập mua + tiêu hao theo ngày, theo nhà cung cấp, bảng theo kho, top NVL nhập mua. Chỉ người được xem khối `nvl` |
+| `tong_quan` — Doanh thu (tổng quan bán hàng toàn chuỗi) | 6 KPI so với kỳ trước: doanh thu thuần, số hóa đơn, giá trị TB/hóa đơn, doanh thu TB/ngày, tổng giảm giá, tỷ lệ hóa đơn hủy; doanh thu theo ngày; thác nước từ doanh thu gộp đến thuần (giảm giá món, giảm giá hóa đơn, khác); xếp hạng cửa hàng; doanh thu theo khung giờ; phương thức thanh toán. Lọc theo cửa hàng và kênh bán (Tại cửa hàng / Nền tảng giao hàng / Dịch vụ khác) |
+| `cua_hang` — Cửa hàng | Số đơn, AOV, Số món/đơn theo cửa hàng (kỳ này vs kỳ trước); bảng chỉ số cửa hàng có ± kỳ trước và dòng Tổng |
+| `nen_tang` — Nền tảng giao hàng | Chỉ GrabFood, ShopeeFood, Xanh SM. KPI doanh thu nền tảng, doanh thu thực nhận (sau hoa hồng), số đơn, giá trị TB/đơn, tỷ trọng trên tổng doanh thu, tỷ lệ hoa hồng; doanh thu theo ngày của từng nền tảng; doanh thu và số đơn theo giờ; tỷ trọng doanh thu; bảng so sánh hiệu quả nền tảng; doanh thu nền tảng theo cửa hàng |
+| `san_pham` — Sản phẩm | Top 10 món bán chạy và bán thấp nhất; doanh thu theo nhóm món (kỳ này vs kỳ trước); bảng chéo tỉ trọng nhóm món trong từng nền tảng |
+| `hanh_vi` — Hành vi khách hàng | Heatmap số đơn theo thứ × giờ và cửa hàng × giờ; số đơn trung bình mỗi giờ theo khung Sáng/Ngày/Đêm |
+| `hoi_vien` (bổ sung) — Khách hàng & thành viên | Khách thành viên mua hàng, khách mới, tỷ lệ quay lại, doanh thu và AOV thành viên, tần suất mua TB (so kỳ trước); khách mới và quay lại theo ngày; doanh thu theo hạng thành viên; top khách hàng thành viên; AOV thành viên và khách vãng lai theo cửa hàng |
+| `don_online` (bổ sung) — Đơn online & đối tác giao hàng | Số đơn, GMV, tỉ lệ hủy, thời gian xác nhận theo ngày và nền tảng; khuyến mãi quán chịu vs đối tác chịu; đơn theo giờ đặt; chỉ số theo cửa hàng |
+| `kho_nvl` (bổ sung) — Kho nguyên vật liệu | Schema `nvl`: giá trị tồn kho (ngày cuối kỳ), số ngày tồn kho, giá trị nhập mua, tiêu hao định mức, tỷ lệ hao hụt (hủy ÷ tiêu hao định mức), số NVL tồn âm; nhập mua và tiêu hao theo ngày; nhập mua theo nhà cung cấp; bảng theo kho; top NVL nhập mua (giá mua so với kỳ trước). Chỉ người được xem khối `nvl` |
 | `default` | Tự do: agent tự viết SQL và khai báo khối |
+
+5 trang đầu là `REPORT_PAGES` (dựng khi không chọn trang). Danh sách nền tảng giao hàng (`NEN_TANG_SOURCE_IDS`) và nguồn
+"Dịch vụ khác" (`DICH_VU_KHAC_SOURCES`) là mã cố định trong `dashboard_presets.py`. Khai báo preset sai thì
+`validate_presets()` báo lỗi ngay khi import, app không khởi động.
 
 Quy ước dataset: mỗi dòng ở mức chi tiết, số đo cộng được; cột `ky` (`nay` / `truoc` / `cu`) và `ngay_qd`
 (ngày đã dịch về kỳ này) để so sánh kỳ trước; chỉ số tỉ lệ khai báo `agg: "ratio"`. Trình duyệt tự lọc và
@@ -289,14 +293,19 @@ payload = build_report("2026-11-02", "2026-11-08", run_query,          # run_que
 html = render_html(payload)   # luôn dùng render_html: nó thoát </script> và đổi Decimal/date/NaN
 ```
 
-Agent gọi tool `create_dashboard` theo một trong hai cách:
+Dashboard trong bot **chỉ dựng từ các trang có sẵn** ở trên, hoàn toàn bằng code (node `dashboard`,
+`dashboard_tools.build_preset_dashboard`): bố cục và SQL đã viết sẵn nên phần dựng dashboard không tốn token.
 
-| Cách | Tham số | Khi nào |
+| Yêu cầu | Đường đi | LLM được gọi |
 |---|---|---|
-| Trang có sẵn | `pages=["tong_quan", ...]`, `period_start`, `period_end` | Mọi yêu cầu khớp một trang mẫu. Không viết SQL; `pages` rỗng = 5 trang chính; bỏ trống kỳ = tuần trọn vẹn gần nhất. Trang dùng chung SQL chỉ truy vấn một lần |
-| Tự khai báo | `dashboards=[{preset: "default", dataset_sql, filters, kpis, charts}]` | Yêu cầu không có trang sẵn (Analyst ghi `dashboard_pages: ["custom"]`) |
+| "dashboard", "dashboard tổng quan tuần trước / tháng này", `/dashboard` không kèm gì | đường tắt → trang `tong_quan` | không có |
+| "dashboard cửa hàng tháng 11", "/dashboard nền tảng tuần này" | Analyst chọn `dashboard_pages` + cụm thời gian → node `dashboard` → kết thúc | chỉ Analyst (Haiku, câu ngắn) |
+| Câu hỏi số liệu kèm "vẽ biểu đồ" | node `dashboard` → Coder → `chat` (đưa link vào câu trả lời) | như câu hỏi thường |
+| Không khớp trang nào (`dashboard_pages: ["custom"]`) | không dựng, trả danh sách trang có sẵn | chỉ Analyst |
 
-Analyst chọn trang vào trường `dashboard_pages` của `AnalysisBrief`; lệnh `/dashboard` dựng trang Tổng quan tuần này.
+`pages` rỗng = 5 trang chính; không nêu kỳ = tuần trọn vẹn gần nhất; trang dùng chung SQL chỉ truy vấn một lần.
+Tool `create_dashboard` (gồm cách tự khai báo `dashboards=[{preset: "default", dataset_sql, ...}]`) vẫn còn trong
+`dashboard_tools.py` để dùng thủ công / test nhưng không gắn cho agent nào.
 Mọi câu SQL (kể cả SQL mẫu) đều qua `guard` và kiểm tra quyền của người hỏi; staff chưa được cấp khối bị từ chối.
 
 ### Cách gửi dashboard
@@ -307,7 +316,8 @@ Mọi câu SQL (kể cả SQL mẫu) đều qua `guard` và kiểm tra quyền c
 3. Cloudflare Tunnel đưa web dashboard ra Internet qua HTTPS; bot gửi link `DASHBOARD_BASE_URL/<tên>.html`.
 4. File tự xoá sau `DASHBOARD_TTL_HOURS` (kiểm tra mỗi 5 phút); thư mục giới hạn 500 file / 200 MB.
 
-Giới hạn: trang có sẵn tối đa 20.000 dòng mỗi dataset; tự khai báo tối đa 6 tab, 10.000 dòng mỗi tab, 30.000 dòng cả link. Trang có CSP chặn gửi dữ liệu ra ngoài
+Giới hạn: trang có sẵn tối đa 7 trang một link, 60.000 dòng mỗi dataset, 120.000 dòng cả link; tự khai báo tối đa 6 tab,
+`DASHBOARD_MAX_CHARTS` biểu đồ mỗi tab, 10.000 dòng mỗi tab, 30.000 dòng cả link. Trang có CSP chặn gửi dữ liệu ra ngoài
 (`connect-src 'none'`), `noindex`, `no-store`. Thiếu `chart.umd.min.js` thì biểu đồ tự chuyển thành bảng số.
 
 ---
@@ -388,8 +398,7 @@ Prompt nằm ở `app/agent/prompts/`, tri thức ở `app/agent/knowledge/`. T�
 | Agent | Prompt | Tài liệu được nạp |
 |---|---|---|
 | analyst | `analyst.md` | `business_context.md`, `glossary.md` |
-| coder | `coder.md` | `glossary.md`, `sql_examples.md`, `nvl_context.md` |
-| designer | `designer.md` | `glossary.md`, phần "Quy tắc bắt buộc" của `sql_examples.md` |
+| coder | `coder.md` | `glossary.md`, `sql_examples.md`, `nvl_context.md`, mức hao hụt NVL cho phép. Câu có `ready_tool`: chỉ `glossary.md` + phần "Quy tắc bắt buộc" của `sql_examples.md` (+ `nvl_context.md` nếu là `nvl_report`) |
 | chat (trả lời cuối) | `supervisor.md` | `business_context.md`, `glossary.md`, sự kiện trong kỳ (`calendar.yaml`) |
 | nhận xét báo cáo | `report_commentary.md` | nội dung báo cáo |
 
@@ -414,7 +423,7 @@ Prompt nằm ở `app/agent/prompts/`, tri thức ở `app/agent/knowledge/`. T�
     `users`, `chat_sessions`, checkpoint, `scope_grants`, `audit_log`, `report_state` khi khởi động.
 - Telegram Bot Token ([@BotFather](https://t.me/BotFather)), Anthropic API key.
 - Tên miền trên Cloudflare + Cloudflare Tunnel (để gửi link dashboard).
-- `static/chart.umd.min.js` (Chart.js v4, bản đã ghim phiên bản).
+- `static/chart.umd.min.js` (Chart.js v4, bản đã ghim phiên bản): đã có sẵn trong repo.
 - `config/users_seed.yaml` cho người dùng đầu tiên (chỉ nạp khi bảng `users` còn trống):
 
   ```yaml
@@ -451,8 +460,8 @@ cd C:\nyna
 py -3.14 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-mkdir static, data\dashboards, logs -Force
-# chép chart.umd.min.js vào static\ ; tạo .env (UTF-8) và config\users_seed.yaml
+mkdir data\dashboards, logs -Force
+# tạo .env (UTF-8) và config\users_seed.yaml (static\chart.umd.min.js đã có trong repo)
 notepad .env
 ```
 
@@ -561,7 +570,7 @@ DASHBOARD_LOGO=                      # tuỳ chọn: đường dẫn file logo (
 MAX_SESSIONS_PER_USER=5
 SESSION_IDLE_DAYS=7
 SESSION_MAX_DAYS=14
-AUDIT_RETENTION_DAYS=30
+AUDIT_RETENTION_DAYS=180                 # giữ nhật ký lượt hỏi (câu hỏi, SQL, token, 👍/👎)
 RATE_LIMIT_PER_MIN=5
 RATE_LIMIT_PER_DAY=100
 TIMEZONE=Asia/Ho_Chi_Minh
@@ -612,6 +621,42 @@ Health check: `GET /api/v1/health` (app sống), `/api/v1/health/db` (kết nố
 (vòng báo cáo còn chạy đều). Bot dừng vì lỗi không phục hồi (ví dụ token sai) thì cả tiến trình thoát để
 WinSW/Docker khởi động lại.
 
+### Nhật ký lượt hỏi và phản hồi 👍/👎
+
+Mỗi lượt hỏi được ghi vào `agent_state.audit_log` (giữ `AUDIT_RETENTION_DAYS`, mặc định 180 ngày):
+
+| Cột | Nội dung |
+|---|---|
+| `question`, `user_id`, `user_role`, `thread_id`, `status`, `duration_ms` | Câu hỏi, người hỏi, phiên, kết quả, thời gian chạy |
+| `intent`, `period_start`, `period_end`, `ready_tool` | Analyst hiểu câu hỏi thế nào (kỳ do code tính) |
+| `route` | Các node đã chạy, ví dụ `{supervisor,analyst,coder,supervisor,chat}` |
+| `tool_calls` (jsonb), `sql_executed` | Tool Coder đã gọi (tham số, có lỗi không) và SQL tự viết |
+| `models`, `llm_calls`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` | Model và token đã dùng (`input_tokens` đã gồm token cache) |
+| `feedback`, `feedback_at` | 👍 = 1, 👎 = -1 do chính người hỏi bấm dưới câu trả lời |
+
+Không lưu câu trả lời hay bảng số liệu. Nút 👍/👎 chỉ hiện dưới câu trả lời có dùng dữ liệu (không hiện với
+câu chào hỏi, câu lỗi). Bảng chứa câu hỏi của nhân viên kèm Telegram ID: chỉ người quản trị DB nên được đọc,
+và nên báo trước cho người dùng rằng bot lưu lại câu hỏi.
+
+Truy vấn hay dùng để tìm câu nên viết sẵn SQL:
+
+```sql
+-- câu tốn token nhất 30 ngày qua
+SELECT created_at, question, intent, ready_tool, input_tokens, output_tokens, route
+FROM agent_state.audit_log
+WHERE status = 'ok' AND created_at > now() - interval '30 days'
+ORDER BY input_tokens DESC NULLS LAST LIMIT 50;
+
+-- câu bị chấm 👎
+SELECT created_at, question, intent, tool_calls, sql_executed
+FROM agent_state.audit_log WHERE feedback = -1 ORDER BY created_at DESC;
+
+-- câu hỏi lặp lại nhiều nhất
+SELECT lower(question) AS q, count(*), avg(input_tokens)::int AS tb_token
+FROM agent_state.audit_log WHERE status = 'ok'
+GROUP BY 1 ORDER BY 2 DESC LIMIT 50;
+```
+
 ---
 
 ## Kiểm thử và đánh giá
@@ -635,8 +680,15 @@ Phải kèm `--ignore=tests/test_api_tools.py`: file này import `api_tools.py` 
 | `test_graph_flow.py` | Đường đi trong graph (LLM giả) |
 | `test_knowledge.py` | Tài liệu nạp đúng; mọi ví dụ SQL qua guard và đúng quyền |
 | `test_reports.py`, `test_report_commands.py`, `test_report_queries.py` | Báo cáo sáng: cấu hình, đúng giờ, không trùng, SQL hợp lệ, boss/manager nhận báo cáo, mục tiêu từ `targets.yaml` |
+| `test_reports_local_config.py` | `reports.local.yaml` được ưu tiên; `reports.yaml` mẫu luôn đọc được |
+| `test_dashboard_pages.py` | `create_dashboard` theo trang có sẵn và tự khai báo (pool giả, SQL vẫn qua guard + quyền thật) |
+| `test_dashboard_node.py` | Node `dashboard` không gọi LLM: đường tắt `/dashboard`, chỉ Analyst cho dashboard theo trang, câu hỏi kèm biểu đồ, yêu cầu không khớp trang |
 | `test_dashboard_web.py` | Web dashboard chỉ phục vụ đúng file |
 | `test_business_config.py`, `test_analysis_tools.py` | Mục tiêu, ngưỡng, tool phân tích |
+| `test_coder_tools.py` | Coder được gắn tool phân tích/tri thức; "cùng kỳ ..." không bị đoán thành cả năm |
+| `test_agents_config.py` | Đọc `config/agents.yaml` (effort, `fast_model`) |
+| `test_reviewer.py` | Reviewer: kiểm tra số bằng code, chạy trong graph với LLM giả |
+| `test_turn_trace.py` | Nhật ký lượt hỏi: route, tool/SQL, token; ghi `audit_log`; nút 👍/👎 chỉ người hỏi chấm được |
 | `check_report_permissions.py` | Script (không phải test): mục báo cáo nào bị chặn quyền với một role (mặc định `manager`, ví dụ `... boss`) |
 
 **Đánh giá chất lượng trả lời** (gọi Claude và DB thật, **tốn chi phí**, không chạy trong `pytest`):
@@ -679,11 +731,11 @@ Chấm đúng/sai so với số liệu từ `queries/`, đúng đường đi tro
 Đã chạy:
 
 - [x] Bot Telegram: polling, allowlist trong DB, phiên chat, lệnh quản trị, rate limit, audit
-- [x] Graph v2: supervisor (luật) + analyst + coder + designer + chat, cấu hình model từng agent
+- [x] Graph v2: supervisor (luật) + analyst + coder + dashboard (code, không LLM) + chat, cấu hình model từng agent
 - [x] Phân quyền role + khối dữ liệu (`coffee`, `nvl`), cấp quyền cho staff bằng lệnh; chặn cứng `nvl_raw`
 - [x] Kho NVL: tri thức `nvl_context.md` cho coder, tool `nvl_report` (7 file SQL), `list_tables` thấy schema `nvl`
 - [x] Báo cáo sáng cho boss và manager + `/reply`, đường tắt "báo cáo hôm nay"; so với mục tiêu từ `targets.yaml`
-- [x] Dashboard: template + 7 preset, gửi link qua Cloudflare Tunnel; chạy 24/7 bằng Windows Service
+- [x] Dashboard: template + 8 trang có sẵn (gồm trang Kho NVL) + chế độ tự khai báo, gửi link qua Cloudflare Tunnel; chạy 24/7 bằng Windows Service
 - [x] Tri thức nghiệp vụ và prompt nạp vào từng agent; bộ eval chất lượng
 
 Còn dở hoặc chưa nối:
@@ -691,7 +743,7 @@ Còn dở hoặc chưa nối:
 - [ ] `app/agent/tools/api_tools.py` (gọi API khối house/misa/base) chưa có; `tests/test_api_tools.py` và một test
       trong `test_graph_flow.py` đang lỗi vì thiếu file này.
 - [ ] 7 file `nvl_*.sql` mới kiểm qua `guard`, **chưa chạy trên DB thật**.
-- [ ] Chưa có trang dashboard cho kho NVL; tỉ lệ chi phí NVL / doanh thu (food cost %) chưa chốt công thức.
+- [ ] Tỉ lệ chi phí NVL / doanh thu (food cost %) chưa chốt công thức.
 - [ ] `targets.yaml` và các ngưỡng cờ của `thresholds.yaml` còn để trống (chủ doanh nghiệp điền mục tiêu tháng).
 - [ ] `DELIVERY_MODE=file` (gửi file HTML qua Telegram) chưa được nối; dùng `link`.
 - [ ] `Dockerfile` chưa có trong repo.

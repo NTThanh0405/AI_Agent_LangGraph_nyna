@@ -700,7 +700,7 @@ def ask_env(monkeypatch):
         st.turns.append(kw)
         return SimpleNamespace(ok=True, busy=False, session_reset=False, answer="Doanh thu: 1.000.000 ₫",
                                thread="tg:1:abc")
-    async def send(message, text): st.sent.append(text)
+    async def send(message, text, **kw): st.sent.append(text)
     async def audit(pool, **kw): st.audits.append(kw)
 
     @asynccontextmanager

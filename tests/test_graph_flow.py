@@ -95,20 +95,6 @@ async def test_data_question_runs_analyst_coder_chat(llms):
 
 
 @pytest.mark.asyncio
-async def test_dashboard_goes_through_designer_and_link_reaches_chat(llms):
-    f = llms(
-        analyst=[AnalystOutput(question="x", intent="dashboard", needs_dashboard=True)],
-        coder=[AIMessage(content="đã có số liệu")],
-        designer=[tool_call("create_dashboard", {"title": "d"}), AIMessage(content="link: https://dashboard.nynahouse.com/d/abc")],
-        supervisor=[AIMessage(content="Dashboard: https://dashboard.nynahouse.com/d/abc")],
-    )
-    out = await run(build_graph(ALL_TOOLS), "tạo dashboard doanh thu")
-    assert f["designer"].bound == ["list_tables", "describe_table", "list_dashboard_presets", "create_dashboard"]
-    assert "https://dashboard.nynahouse.com/d/abc" in C.extract_text(f["supervisor"].calls[0][0].content)
-    assert out["designer_done"] and out["coder_done"]
-
-
-@pytest.mark.asyncio
 async def test_worker_step_limit_forces_finish(llms):
     f = llms(
         analyst=[AnalystOutput(question="x", intent="lookup")],

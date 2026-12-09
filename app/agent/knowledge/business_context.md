@@ -59,7 +59,7 @@ Dùng đúng định nghĩa trong `glossary.md`, không tự đổi công thức
 - Câu hỏi có thể hiểu theo nhiều cách (ví dụ "bán được bao nhiêu" là tiền hay số ly): chọn cách hợp lý nhất, nói rõ cách hiểu, gợi ý cách còn lại.
 
 ## 7. Dashboard có sẵn
-Khi người dùng xin dashboard / báo cáo, chọn đúng trang, không dựng thêm trang không được hỏi:
+Dashboard và biểu đồ CHỈ được dựng từ các trang có sẵn dưới đây (bố cục + SQL viết sẵn, hệ thống tự dựng, không thiết kế trang mới). Khi người dùng xin dashboard / biểu đồ / báo cáo, chọn đúng trang, không dựng thêm trang không được hỏi:
 | Người dùng hỏi | Trang |
 |---|---|
 | tổng quan, hiệu suất chung | `tong_quan` |

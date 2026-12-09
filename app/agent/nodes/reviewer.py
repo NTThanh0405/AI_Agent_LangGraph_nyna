@@ -6,7 +6,7 @@
 #
 # Hai lớp:
 #   1. Kiểm tra bằng code (không tốn tiền): mọi con số trong câu trả lời phải đối chiếu được với dữ liệu
-#      đã thu thập (kết quả truy vấn, ghi chú của Coder/Designer, bản tóm tắt). Hiểu số rút gọn
+#      đã thu thập (kết quả truy vấn, ghi chú của Coder, kết quả dựng dashboard, bản tóm tắt). Hiểu số rút gọn
 #      ("41,5 triệu" ~ 41.488.581), phần trăm, và số tính từ hai số liệu (chênh lệch, tỉ lệ, % thay đổi).
 #      Bỏ qua ngày, giờ, link, năm, số nhỏ (<= 10).
 #   2. LLM soát lại (tốn tiền, model của reviewer): chỉ chạy khi lớp 1 thấy số đáng ngờ, hoặc câu hỏi thuộc

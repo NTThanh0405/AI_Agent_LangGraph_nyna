@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     session_idle_days: int = 7          # phiên không dùng quá số ngày này thì xoá
     session_max_days: int = 14          # trần tuyệt đối kể từ lúc tạo phiên
     session_title_max_chars: int = 40   # độ dài tiêu đề phiên (lấy từ câu hỏi đầu tiên)
-    audit_retention_days: int = 30      # số ngày giữ audit_log
+    audit_retention_days: int = 180     # số ngày giữ audit_log (câu hỏi, SQL, token, 👍/👎)
 
     # ---- Báo cáo tự động (app/reports/) ----
     # Giờ gửi, người nhận, mục, timezone, số lần thử lại... nằm trong config/reports.yaml

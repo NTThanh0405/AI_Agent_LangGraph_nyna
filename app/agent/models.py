@@ -12,8 +12,10 @@ from typing import Optional
 
 import yaml
 
+# "designer" chỉ còn để agents.yaml cũ (còn khối designer) vẫn đọc được: dashboard nay dựng bằng code
+# (node dashboard), không còn agent designer trong graph.
 AGENT_NAMES = ("supervisor", "analyst", "coder", "designer", "reviewer")
-REQUIRED_AGENTS = ("supervisor", "analyst", "coder", "designer")  # reviewer là tuỳ chọn
+REQUIRED_AGENTS = ("supervisor", "analyst", "coder")  # reviewer là tuỳ chọn
 
 AGENTS_CONFIG_PATH = Path(os.environ.get("AGENTS_CONFIG", "config/agents.yaml"))
 
@@ -147,7 +149,7 @@ def has_fast_model(agent: str) -> bool:
 def recursion_limit(cfg: Optional[AgentsConfig] = None) -> int:
     """Số node tối đa LangGraph cho phép chạy trong một lượt hỏi.
     Mỗi lượt chuyển giao tính 1 node supervisor + 1 node agent; mỗi bước tool của worker tính 2 node
-    (LLM + chạy tool). Cộng thêm chỗ cho node chat. Vượt thì runner trả "câu hỏi quá phức tạp"."""
+    (LLM + chạy tool). Cộng thêm chỗ cho node dashboard, chat, reviewer. Vượt thì runner trả "câu hỏi quá phức tạp"."""
     cfg = cfg or load_agents_config()
-    tool_steps = sum(s.max_steps for n, s in cfg.agents.items() if n in ("coder", "designer") and s.enabled)
+    tool_steps = cfg.get("coder").max_steps
     return cfg.max_handoffs * 2 + tool_steps * 2 + 6
