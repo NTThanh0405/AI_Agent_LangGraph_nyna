@@ -1,5 +1,5 @@
 # app/agent/nodes/_worker.py
-# Node "worker" dùng chung cho Coder và Designer: vòng LLM <-> tool riêng của từng agent.
+# Node "worker" (hiện chỉ Coder dùng): vòng LLM <-> tool riêng của agent.
 # - Chỉ bind đúng tool của agent (TOOLS_BY_AGENT), vòng tool lưu ở state[loop_key], không lẫn vào messages.
 # - Đủ max_steps (config/agents.yaml) mà vẫn đòi tool thì ép tổng kết bằng dữ liệu đã có.
 # - Không đưa chữ tổng kết vào messages (tránh tin AI kết thúc hội thoại); lưu ở state[notes_key].

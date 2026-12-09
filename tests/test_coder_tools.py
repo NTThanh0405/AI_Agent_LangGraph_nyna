@@ -25,8 +25,10 @@ def test_coder_gets_analysis_and_context_tools():
     assert CODER_EXTRA <= {t.name for t in _tools_for("coder", {t.name for t in ALL_TOOLS})}
 
 
-def test_designer_does_not_get_data_analysis_tools():
-    assert not (CODER_EXTRA - {"get_sample_rows"}) & {t.name for t in TOOLS_BY_AGENT["designer"]}
+def test_only_coder_is_a_tool_agent_and_dashboard_is_not_an_llm_tool():
+    # dashboard dựng bằng code (node dashboard), không còn agent designer / tool create_dashboard cho LLM
+    assert set(TOOLS_BY_AGENT) == {"coder"}
+    assert not {"create_dashboard", "list_dashboard_presets"} & {t.name for t in ALL_TOOLS}
 
 
 @pytest.mark.parametrize("text", ["cùng kỳ năm ngoái", "Cùng kỳ tháng trước", "cung ky nam truoc"])

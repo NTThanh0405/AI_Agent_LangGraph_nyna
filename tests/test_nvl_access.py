@@ -176,7 +176,7 @@ def test_list_tables_shows_nvl_and_hides_raw(monkeypatch):
 def test_nvl_report_is_given_to_coder_only():
     assert "nvl_report" in {t.name for t in TOOLS_BY_AGENT["coder"]}
     assert "nvl_report" in {t.name for t in ALL_TOOLS}
-    assert "nvl_report" not in {t.name for t in TOOLS_BY_AGENT["designer"]}
+    assert set(TOOLS_BY_AGENT) == {"coder"}
 
 
 def test_build_params():

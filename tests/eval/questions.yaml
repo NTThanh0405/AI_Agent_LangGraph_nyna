@@ -11,7 +11,7 @@
 #     route        : smalltalk | report | other | data | visual | any (hoặc danh sách nhiều giá trị)
 #                    smalltalk = supervisor -> chat (không analyst)        report = đường tắt, chỉ supervisor
 #                    other     = analyst -> chat (không chạy SQL)          data   = analyst -> coder -> chat
-#                    visual    = analyst -> coder -> designer -> chat      any    = không kiểm tra route
+#                    visual    = có node dashboard (code, không LLM)        any    = không kiểm tra route
 #     intent       : intent mong đợi trong AnalysisBrief (chuỗi hoặc danh sách)
 #     period       : cụm thời gian (vd "hôm qua"); runner đổi ra ngày bằng periods.resolve_period
 #                    rồi so với period_start/period_end trong brief (không phụ thuộc ngày chạy)

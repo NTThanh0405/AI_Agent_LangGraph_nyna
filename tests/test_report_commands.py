@@ -226,7 +226,7 @@ def test_ask_prefixes_answer_in_report_thread(monkeypatch):
     async def run_turn(graph, pool, **kw):
         return SimpleNamespace(ok=True, busy=False, session_reset=False, answer="Đây là dashboard",
                                thread="tg:111:report:20261106")
-    async def send(message, text): sent.append(text)
+    async def send(message, text, **kw): sent.append(text)
     monkeypatch.setattr(h, "peek_active", peek)
     monkeypatch.setattr(h, "run_turn", run_turn)
     monkeypatch.setattr(h, "send_text", send)

@@ -23,7 +23,7 @@ class _Base(BaseModel):
 
 
 class AnalysisBrief(_Base):
-    """Analyst hiểu câu hỏi -> bản tóm tắt để Coder/Designer làm theo."""
+    """Analyst hiểu câu hỏi -> bản tóm tắt để Coder và node dashboard làm theo."""
 
     question: str = Field(min_length=1, max_length=2000)
     intent: Literal["lookup", "compare", "trend", "explain_change", "report", "dashboard", "other"] = "lookup"
@@ -37,7 +37,7 @@ class AnalysisBrief(_Base):
     needs_chart: bool = False
     needs_dashboard: bool = False
     # Trang dashboard dựng sẵn người dùng muốn (tong_quan, cua_hang...; xem dashboard_presets.PAGE_NAMES).
-    # Rỗng = báo cáo đầy đủ 5 trang chính; ["custom"] = yêu cầu không khớp trang nào (Designer tự khai báo).
+    # Rỗng = báo cáo đầy đủ 5 trang chính; ["custom"] = yêu cầu không khớp trang nào (không dựng, chỉ báo trang có sẵn).
     dashboard_pages: list[str] = Field(default_factory=list, max_length=8)
     notes: str = Field(default="", max_length=1000)        # lưu ý nghiệp vụ (ngày lễ, khuyến mãi...)
     ready_tool: Optional[str] = None                       # một trong READY_TOOLS, hoặc None = cần tự viết SQL
@@ -109,7 +109,7 @@ class QueryResult(_Base):
 
 
 class ChartSpec(_Base):
-    """Designer mô tả một biểu đồ; chart_tools dựng ảnh từ đây."""
+    """Mô tả một biểu đồ (kiểu dùng chung, hiện chưa node nào dùng)."""
 
     kind: Literal["bar", "line", "pie", "table"]
     title: str = Field(min_length=1, max_length=120)

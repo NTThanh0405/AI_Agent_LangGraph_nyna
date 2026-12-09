@@ -12,7 +12,7 @@ import re
 
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import BufferedInputFile, Message
+from aiogram.types import BufferedInputFile, InlineKeyboardMarkup, Message
 
 logger = logging.getLogger(__name__)
 
@@ -105,14 +105,17 @@ def to_telegram_html(text: str) -> str:
     return "\n".join(out)
 
 
-async def send_text(message: Message, text: str) -> None:
-    """Gửi câu trả lời, tự cắt nhỏ. Lỗi HTML thì gửi lại dạng chữ thường."""
-    for chunk in split_message(text):
+async def send_text(message: Message, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
+    """Gửi câu trả lời, tự cắt nhỏ. Lỗi HTML thì gửi lại dạng chữ thường.
+    reply_markup (nút bấm, vd 👍/👎) gắn vào đoạn CUỐI."""
+    chunks = split_message(text)
+    for i, chunk in enumerate(chunks):
+        markup = reply_markup if i == len(chunks) - 1 else None
         try:
-            await message.answer(to_telegram_html(chunk), parse_mode=ParseMode.HTML)
+            await message.answer(to_telegram_html(chunk), parse_mode=ParseMode.HTML, reply_markup=markup)
         except TelegramBadRequest as e:
             logger.warning("Telegram từ chối HTML, gửi chữ thường: %s", e)
-            await message.answer(chunk, parse_mode=None)
+            await message.answer(chunk, parse_mode=None, reply_markup=markup)
 
 
 async def send_document(

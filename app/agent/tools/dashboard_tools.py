@@ -10,6 +10,10 @@
 # File được ghi vào DASHBOARD_DIR (volume dùng chung); container dashboards-web (nginx)
 # đọc thư mục đó để phục vụ link. Số file và dung lượng thư mục có giới hạn;
 # cleanup_loop xoá file quá DASHBOARD_TTL_HOURS.
+#
+# Trong graph, dashboard KHÔNG còn do LLM dựng: node `dashboard` (app/agent/nodes/dashboard.py) gọi thẳng
+# build_preset_dashboard() với trang + kỳ trong bản tóm tắt của Analyst. Tool create_dashboard (gồm cách
+# tự khai báo) vẫn giữ để dùng/test thủ công nhưng hiện không gắn cho agent nào.
 
 import asyncio
 import logging
@@ -17,6 +21,7 @@ import math
 import os
 import secrets
 import time
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -328,6 +333,122 @@ async def _build_custom(dashboards: list["DashboardSpec"], user_id: Optional[str
     return built, total
 
 
+async def _save(title: str, built: list[dict], user_id: Optional[str], role: Optional[str],
+                total_rows: int) -> str:
+    """Nhúng dữ liệu vào template, ghi file tên ngẫu nhiên vào DASHBOARD_DIR, trả link.
+    Raise _ChartError nếu thư mục đầy hoặc không ghi được file."""
+    s = get_settings()
+    now = datetime.now(VN_TZ)
+    payload = {
+        "title": title,
+        "generated": now.strftime("%d/%m/%Y %H:%M"),
+        "expires": (now + timedelta(hours=s.dashboard_ttl_hours)).strftime("%d/%m/%Y %H:%M"),
+        "logo": _logo(),
+        "dashboards": built,
+    }
+    # render_html thoát < > & U+2028 U+2029 nên dữ liệu không thể đóng thẻ <script> hay chèn HTML
+    html = render_html(payload)
+
+    directory = Path(s.dashboard_dir)
+    name = secrets.token_hex(24)  # 192 bit ngẫu nhiên, không đoán được
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        if await asyncio.to_thread(_dir_full, directory):
+            raise _ChartError("kho dashboard đang đầy, vui lòng thử lại sau ít phút")
+        await asyncio.to_thread(
+            _write_atomic, directory / f"{name}.tmp", directory / f"{name}.html", html
+        )
+    except OSError:
+        logger.exception("Không ghi được file dashboard vào %s", directory)
+        raise _ChartError("không lưu được dashboard (lỗi ghi file), hãy báo người quản trị")
+
+    logger.info(
+        "Dashboard %s... (user_id=%s, role=%s, %d tab, %d dòng dữ liệu)",
+        name[:8], user_id, role, len(built), total_rows,
+    )
+    return f"{s.dashboard_base_url.rstrip('/')}/{name}.html"
+
+
+def _db_error(e: psycopg.Error, custom: bool) -> str:
+    if isinstance(e, psycopg.errors.QueryCanceled):
+        return "Một truy vấn chạy quá lâu nên bị huỷ. Hãy thu hẹp điều kiện lọc hoặc khoảng thời gian."
+    if isinstance(e, psycopg.errors.InsufficientPrivilege):
+        if custom:
+            return ("Không có quyền đọc một số cột trong truy vấn. Đừng dùng SELECT *, "
+                    "hãy chỉ chọn các cột có trong describe_table.")
+        return "Không có quyền đọc một số cột dữ liệu mà trang dashboard này cần."
+    logger.warning("Dựng dashboard lỗi: %s", e)
+    return f"Lỗi khi chạy truy vấn: {_first_line(e)}"
+
+
+# ----------------------------------------------------------------------------- trang có sẵn (không qua LLM)
+
+@dataclass(frozen=True)
+class PresetDashboard:
+    """Kết quả dựng dashboard từ trang có sẵn. ok=False thì `message` là lý do (câu đọc được cho người dùng)."""
+
+    ok: bool
+    message: str = ""
+    url: str = ""
+    title: str = ""
+    pages: tuple[str, ...] = ()        # tên hiển thị các trang đã dựng
+    d_from: Optional[date] = None
+    d_to: Optional[date] = None
+    p_from: Optional[date] = None      # kỳ trước (cùng độ dài, liền trước)
+    p_to: Optional[date] = None
+    ttl_hours: int = 0
+
+
+def _page_list(pages: Optional[list[str]]) -> list[str]:
+    names = [str(p).strip().lower() for p in (pages or []) if str(p).strip()] or list(P.REPORT_PAGES)
+    names = list(dict.fromkeys(names))  # bỏ trùng, giữ thứ tự
+    bad = [n for n in names if n not in P.PAGE_NAMES]
+    if bad:
+        raise _ChartError(f"không có trang {bad}. Các trang có sẵn: {', '.join(P.PAGE_NAMES)}")
+    if len(names) > MAX_DASHBOARDS + 1:
+        raise _ChartError(f"tối đa {MAX_DASHBOARDS + 1} trang trong một link")
+    return names
+
+
+def _period_of(period_start: Optional[date], period_end: Optional[date]) -> dict:
+    if (period_start is None) != (period_end is None):
+        raise _ChartError("cần cả period_start và period_end, hoặc bỏ trống cả hai (tuần trọn vẹn gần nhất)")
+    if period_start is None:
+        period_start, period_end = P.last_full_week(VN_TODAY())
+    try:
+        return P.period(period_start, period_end)
+    except (TypeError, ValueError) as e:
+        raise _ChartError(f"kỳ không hợp lệ: {e}")
+
+
+async def build_preset_dashboard(
+    pages: Optional[list[str]], period_start: Optional[date] = None, period_end: Optional[date] = None, *,
+    user_id: Optional[str], role: Optional[str], title: str = "",
+) -> PresetDashboard:
+    """Dựng dashboard từ các trang có sẵn (dashboard_presets, SQL viết sẵn) hoàn toàn bằng code, không gọi LLM.
+    pages rỗng = 5 trang chính; bỏ trống kỳ = tuần trọn vẹn gần nhất. SQL vẫn qua guard + kiểm tra quyền.
+    Không raise: lỗi trả về PresetDashboard(ok=False, message=...)."""
+    s = get_settings()
+    if not s.dashboard_base_url:
+        return PresetDashboard(False, "Chưa cấu hình DASHBOARD_BASE_URL nên chưa tạo được dashboard.")
+    try:
+        names = _page_list(pages)
+        per = _period_of(period_start, period_end)
+        built, total_rows = await _build_pages(names, per["d_from"], per["d_to"], user_id, role)
+        page_title = built[0]["title"] if len(built) == 1 else "Báo cáo hiệu suất NYNA"
+        final_title = (title or "").strip()[:120] or page_title
+        url = await _save(final_title, built, user_id, role, total_rows)
+    except _ChartError as e:
+        return PresetDashboard(False, f"Không tạo được dashboard: {e}")
+    except psycopg.Error as e:
+        return PresetDashboard(False, _db_error(e, custom=False))
+    return PresetDashboard(
+        True, url=url, title=final_title, pages=tuple(t["name"] for t in built),
+        d_from=per["d_from"], d_to=per["d_to"], p_from=per["p_from"], p_to=per["p_to"],
+        ttl_hours=s.dashboard_ttl_hours,
+    )
+
+
 @tool
 async def create_dashboard(
     config: RunnableConfig,
@@ -350,83 +471,33 @@ async def create_dashboard(
 
     Dashboard là ảnh chụp số liệu lúc tạo, chỉ chứa dữ liệu người hỏi được xem, và tự hết hạn.
     """
+    user_id, role = _caller(config)
+    if not dashboards:
+        r = await build_preset_dashboard(pages, period_start, period_end, user_id=user_id, role=role, title=title)
+        if not r.ok:
+            return r.message
+        return (
+            f"Đã tạo dashboard '{r.title}' ({len(r.pages)} trang trong cùng một link). "
+            f"Kỳ {_vn(r.d_from)}–{_vn(r.d_to)}, so với kỳ trước {_vn(r.p_from)}–{_vn(r.p_to)}. "
+            f"Trang: {', '.join(r.pages)}. Link xem (hết hạn sau {r.ttl_hours} giờ): {r.url}\n"
+            "Hãy gửi nguyên văn link này cho người dùng."
+        )
+
     s = get_settings()
     if not s.dashboard_base_url:
         return "Chưa cấu hình DASHBOARD_BASE_URL nên chưa tạo được dashboard."
-    user_id, role = _caller(config)
-    period_note = ""
     try:
-        if dashboards:
-            if pages:
-                raise _ChartError("chỉ dùng MỘT cách: hoặc pages (trang có sẵn), hoặc dashboards (tự khai báo)")
-            built, total_rows = await _build_custom(dashboards, user_id, role, s.dashboard_max_charts)
-            page_title = "Dashboard"
-        else:
-            names = [str(p).strip().lower() for p in (pages or []) if str(p).strip()] or list(P.REPORT_PAGES)
-            names = list(dict.fromkeys(names))  # bỏ trùng, giữ thứ tự
-            bad = [n for n in names if n not in P.PAGE_NAMES]
-            if bad:
-                raise _ChartError(f"không có trang {bad}. Các trang có sẵn: {', '.join(P.PAGE_NAMES)}")
-            if len(names) > MAX_DASHBOARDS + 1:
-                raise _ChartError(f"tối đa {MAX_DASHBOARDS + 1} trang trong một link")
-            if (period_start is None) != (period_end is None):
-                raise _ChartError("cần cả period_start và period_end, hoặc bỏ trống cả hai (tuần trọn vẹn gần nhất)")
-            if period_start is None:
-                period_start, period_end = P.last_full_week(VN_TODAY())
-            try:
-                per = P.period(period_start, period_end)
-            except (TypeError, ValueError) as e:
-                raise _ChartError(f"kỳ không hợp lệ: {e}")
-            built, total_rows = await _build_pages(names, per["d_from"], per["d_to"], user_id, role)
-            page_title = built[0]["title"] if len(built) == 1 else "Báo cáo hiệu suất NYNA"
-            period_note = (
-                f" Kỳ {_vn(per['d_from'])}–{_vn(per['d_to'])}, so với kỳ trước "
-                f"{_vn(per['p_from'])}–{_vn(per['p_to'])}. Trang: {', '.join(t['name'] for t in built)}."
-            )
+        if pages:
+            raise _ChartError("chỉ dùng MỘT cách: hoặc pages (trang có sẵn), hoặc dashboards (tự khai báo)")
+        built, total_rows = await _build_custom(dashboards, user_id, role, s.dashboard_max_charts)
+        final_title = (title or "").strip()[:120] or "Dashboard"
+        url = await _save(final_title, built, user_id, role, total_rows)
     except _ChartError as e:
         return f"Không tạo được dashboard: {e}"
-    except psycopg.errors.QueryCanceled:
-        return "Một truy vấn chạy quá lâu nên bị huỷ. Hãy thu hẹp điều kiện lọc hoặc khoảng thời gian."
-    except psycopg.errors.InsufficientPrivilege:
-        return (
-            "Không có quyền đọc một số cột trong truy vấn. Đừng dùng SELECT *, "
-            "hãy chỉ chọn các cột có trong describe_table."
-        )
     except psycopg.Error as e:
-        logger.warning("create_dashboard lỗi: %s", e)
-        return f"Lỗi khi chạy truy vấn: {_first_line(e)}"
-
-    now = datetime.now(VN_TZ)
-    payload = {
-        "title": (title or "").strip()[:120] or page_title,
-        "generated": now.strftime("%d/%m/%Y %H:%M"),
-        "expires": (now + timedelta(hours=s.dashboard_ttl_hours)).strftime("%d/%m/%Y %H:%M"),
-        "logo": _logo(),
-        "dashboards": built,
-    }
-    # render_html thoát < > & U+2028 U+2029 nên dữ liệu không thể đóng thẻ <script> hay chèn HTML
-    html = render_html(payload)
-
-    directory = Path(s.dashboard_dir)
-    name = secrets.token_hex(24)  # 192 bit ngẫu nhiên, không đoán được
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-        if await asyncio.to_thread(_dir_full, directory):
-            return "Kho dashboard đang đầy, vui lòng thử lại sau ít phút."
-        await asyncio.to_thread(
-            _write_atomic, directory / f"{name}.tmp", directory / f"{name}.html", html
-        )
-    except OSError:
-        logger.exception("Không ghi được file dashboard vào %s", directory)
-        return "Không lưu được dashboard (lỗi ghi file). Hãy báo người quản trị."
-
-    logger.info(
-        "Dashboard %s... (user_id=%s, role=%s, %d tab, %d dòng dữ liệu)",
-        name[:8], user_id, role, len(built), total_rows,
-    )
-    url = f"{s.dashboard_base_url.rstrip('/')}/{name}.html"
+        return _db_error(e, custom=True)
     return (
-        f"Đã tạo dashboard '{payload['title']}' ({len(built)} trang trong cùng một link).{period_note} "
+        f"Đã tạo dashboard '{final_title}' ({len(built)} trang trong cùng một link). "
         f"Link xem (hết hạn sau {s.dashboard_ttl_hours} giờ): {url}\n"
         "Hãy gửi nguyên văn link này cho người dùng."
     )

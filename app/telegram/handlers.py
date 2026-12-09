@@ -44,7 +44,7 @@ from app.agent.sessions import (
     session_expires_at,
     switch_session,
 )
-from app.audit import log_turn
+from app.audit import log_turn, set_feedback
 from app.config import get_settings
 from app.reports.builder import SECTIONS
 from app.reports.subscriptions import (
@@ -262,7 +262,7 @@ async def _ask(message: Message, user: AllowedUser, graph, pool, text: str) -> N
     async with progress(message):
         result = await run_turn(graph, pool, user_id=uid, role=user.role, message=text)
 
-    await log_turn(
+    audit_id = await log_turn(
         pool,
         user_id=uid,
         role=user.role,
@@ -270,6 +270,7 @@ async def _ask(message: Message, user: AllowedUser, graph, pool, text: str) -> N
         status="ok" if result.ok else ("busy" if result.busy else "error"),
         duration_ms=int((time.monotonic() - started) * 1000),
         thread_id=result.thread or None,
+        trace=getattr(result, "trace", None),
     )
 
     if result.session_reset:
@@ -280,7 +281,42 @@ async def _ask(message: Message, user: AllowedUser, graph, pool, text: str) -> N
     tag = _report_tag(result.thread) if result.ok else None
     if tag:  # đang hỏi tiếp trong thread báo cáo: nhắc để không nhầm với phiên chat thường
         answer = f"{tag}\n\n{answer}"
-    await send_text(message, answer)
+    await send_text(message, answer, reply_markup=feedback_markup(audit_id, result))
+
+
+# ---------- phản hồi 👍/👎 (ghi vào audit_log.feedback để biết câu nào trả lời sai) ----------
+
+FEEDBACK_PREFIX = "fb:"
+FEEDBACK_THANKS = {1: "Cảm ơn bạn! Đã ghi nhận 👍", -1: "Cảm ơn bạn! Đã ghi nhận 👎, mình sẽ xem lại câu này."}
+
+
+def feedback_markup(audit_id, result) -> InlineKeyboardMarkup | None:
+    """Nút 👍/👎 dưới câu trả lời có dùng dữ liệu. Không có nút cho câu lỗi/bận, chào hỏi,
+    hoặc khi không ghi được audit_log (không có id để gắn phản hồi)."""
+    trace = getattr(result, "trace", None)
+    if not audit_id or not result.ok or trace is None or trace.smalltalk:
+        return None
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="👍 Đúng", callback_data=f"{FEEDBACK_PREFIX}{audit_id}:1"),
+        InlineKeyboardButton(text="👎 Chưa đúng", callback_data=f"{FEEDBACK_PREFIX}{audit_id}:-1"),
+    ]])
+
+
+async def on_feedback_button(cb: CallbackQuery, user: AllowedUser, pool) -> None:
+    """fb:<audit_id>:<1|-1>. Chỉ người hỏi chấm được câu của mình (set_feedback kiểm user_id)."""
+    try:
+        audit_id, value = (int(x) for x in (cb.data or "")[len(FEEDBACK_PREFIX):].split(":", 1))
+    except ValueError:
+        await cb.answer()
+        return
+    if not await set_feedback(pool, audit_id, str(user.telegram_id), value):
+        await cb.answer("Không lưu được phản hồi (câu này có thể đã quá hạn lưu).", show_alert=True)
+        return
+    await cb.answer(FEEDBACK_THANKS.get(value, "Cảm ơn bạn!"))
+    try:  # bỏ nút để không bấm lại nhiều lần
+        await cb.message.edit_reply_markup(reply_markup=None)
+    except (TelegramBadRequest, AttributeError):
+        pass
 
 
 async def cmd_myid(message: Message) -> None:
@@ -858,4 +894,6 @@ def build_router() -> Router:
     router.callback_query.register(
         on_session_button, F.data.startswith(("sw:", "del:", "cf:", "bk:"))
     )
+    # Nút 👍/👎 dưới câu trả lời
+    router.callback_query.register(on_feedback_button, F.data.startswith(FEEDBACK_PREFIX))
     return router

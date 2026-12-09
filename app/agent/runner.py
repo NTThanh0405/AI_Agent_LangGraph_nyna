@@ -10,6 +10,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
+from typing import Optional
 
 import anthropic
 from langchain_core.messages import HumanMessage
@@ -19,6 +20,7 @@ from app.agent.models import recursion_limit
 from app.agent.scopes import user_scopes
 from app.agent.sessions import get_lock, get_or_create_active, reset, touch_session
 from app.agent.state import new_turn_state
+from app.agent.trace import TurnTrace, TurnTracker, build_trace
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -41,6 +43,7 @@ class TurnResult:
     busy: bool = False           # thread đang có lượt khác chạy
     session_reset: bool = False  # phiên cũ đã hết hạn/bị xoá nên đã mở phiên mới
     thread: str = ""             # phiên đã dùng cho lượt này (để ghi audit_log)
+    trace: Optional[TurnTrace] = None  # node đã chạy, tool/SQL, token... (để ghi audit_log)
 
 
 def extract_text(content) -> str:
@@ -92,6 +95,7 @@ async def run_turn(graph, pool, *, user_id: str, role: str, message: str) -> Tur
     except Exception:
         logger.exception("Không tra được khối dữ liệu (user_id=%s)", user_id)
         allowed_scopes = []
+    tracker = TurnTracker()
     config = {
         "configurable": {
             "thread_id": thread,
@@ -100,6 +104,7 @@ async def run_turn(graph, pool, *, user_id: str, role: str, message: str) -> Tur
             "user_scopes": allowed_scopes,
         },
         "recursion_limit": recursion_limit(),  # theo config/agents.yaml (graph v2 nhiều node hơn v1)
+        "callbacks": [tracker],                # ghi route + token từng lần gọi model (trace.py)
     }
     # Đặt lại mọi trường điều phối của lượt trước (brief, bước, ghi chú...) cùng với tin mới.
     initial_state = new_turn_state(user_id, role, HumanMessage(content=message))
@@ -113,18 +118,18 @@ async def run_turn(graph, pool, *, user_id: str, role: str, message: str) -> Tur
         except GraphRecursionError:
             logger.warning("Vượt giới hạn bước (thread=%s)", thread)
             await _safe_reset(graph, pool, thread)
-            return TurnResult(MSG_TOO_COMPLEX, ok=False, thread=thread)
+            return TurnResult(MSG_TOO_COMPLEX, ok=False, thread=thread, trace=build_trace(None, tracker))
         except TimeoutError:
             logger.warning("Quá thời gian %ss (thread=%s)", settings.invoke_timeout_seconds, thread)
             await _safe_reset(graph, pool, thread)
-            return TurnResult(MSG_TIMEOUT, ok=False, thread=thread)
+            return TurnResult(MSG_TIMEOUT, ok=False, thread=thread, trace=build_trace(None, tracker))
         except Exception as e:
             await _safe_reset(graph, pool, thread)
             if _llm_unavailable(e):
                 logger.warning("Anthropic không sẵn sàng (thread=%s): %s", thread, e)
-                return TurnResult(MSG_LLM_UNAVAILABLE, ok=False, thread=thread)
+                return TurnResult(MSG_LLM_UNAVAILABLE, ok=False, thread=thread, trace=build_trace(None, tracker))
             logger.exception("Agent error (thread=%s)", thread)
-            return TurnResult(MSG_ERROR, ok=False, thread=thread)
+            return TurnResult(MSG_ERROR, ok=False, thread=thread, trace=build_trace(None, tracker))
 
     answer = extract_text(result["messages"][-1].content).strip()
     logger.info(
@@ -136,4 +141,5 @@ async def run_turn(graph, pool, *, user_id: str, role: str, message: str) -> Tur
         ok=bool(answer),
         session_reset=session_reset,
         thread=thread,
+        trace=build_trace(result, tracker),
     )
