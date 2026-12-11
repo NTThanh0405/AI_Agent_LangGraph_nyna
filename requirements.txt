@@ -19,6 +19,9 @@ sqlglot>=25.0                       # phân tích câu SQL để chỉ cho phép
 # --- Telegram (bước 1) ---
 aiogram>=3.13                       # bot Telegram bất đồng bộ, dùng long polling
 
+# --- Google Sheet (khối ads) ---
+google-auth>=2.0                    # chỉ dùng khi khối Google Sheet đặt auth service_account (sheet riêng tư)
+
 # --- Cấu hình bằng file (bước 1 và 3) ---
 pyyaml>=6.0                         # đọc config/allowlist.yaml, thresholds.yaml, targets.yaml, calendar.yaml
 

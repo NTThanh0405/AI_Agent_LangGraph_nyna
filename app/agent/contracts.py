@@ -15,7 +15,8 @@ MAX_RESULT_ROWS = 200  # khớp db_max_rows trong config.py
 MAX_CHART_POINTS = 500
 # Tool SQL viết sẵn có thể trả lời TRỌN một câu hỏi. Analyst đánh dấu (AnalysisBrief.ready_tool) thì Coder
 # chạy bằng model rẻ (agents.yaml: coder.fast_model) và không cần ví dụ SQL.
-READY_TOOLS = ("business_snapshot", "compare_periods", "analyze_trend", "explain_change", "nvl_report")
+READY_TOOLS = ("business_snapshot", "compare_periods", "analyze_trend", "explain_change", "nvl_report",
+               "read_google_sheet")
 
 
 class _Base(BaseModel):
