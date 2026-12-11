@@ -16,14 +16,17 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def test_real_config_has_coffee_and_nvl_today():
+def test_real_config_has_coffee_nvl_and_ads_sheet_today():
     scopes.load_scopes_config.cache_clear()
     cfg = scopes.load_scopes_config()
-    assert cfg.names() == ["coffee", "nvl"]
-    assert cfg.db_scopes() == ["coffee", "nvl"] and cfg.api_scopes() == []
+    assert cfg.names() == ["ads", "coffee", "nvl"]
+    assert cfg.db_scopes() == ["coffee", "nvl"] and cfg.api_scopes() == ["ads"]
+    assert cfg.sheet_scopes() == ["ads"] and cfg.http_scopes() == []
+    ads = cfg.connectors["ads_sheet"]
+    assert ads.sheet_id_env == "ADS_SHEET_ID" and ads.auth_type == "none" and ads.tabs["ke_hoach_qc"].gid == 1772096914
     assert cfg.tables_for({"coffee"}) == {"dwh.*"}
-    assert cfg.tables_for({"nvl"}) == {"nvl.*"}
-    assert cfg.for_role("boss") == cfg.for_role("manager") == {"coffee", "nvl"}
+    assert cfg.tables_for({"nvl"}) == {"nvl.*"} and cfg.tables_for({"ads"}) == set()
+    assert cfg.for_role("boss") == cfg.for_role("manager") == {"ads", "coffee", "nvl"}
     assert cfg.for_role("staff") == set() and cfg.for_role("hacker") == set()
 
 

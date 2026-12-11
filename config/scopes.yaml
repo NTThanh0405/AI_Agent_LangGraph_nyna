@@ -16,6 +16,7 @@
 #
 # HIỆN TẠI có 2 khối trong database: coffee (bán hàng iPOS, schema dwh) và nvl (kho nguyên vật liệu,
 # schema nvl). Schema nvl_raw (Excel thô) bị chặn cứng trong code (guard.BLOCKED_SCHEMAS), không cấp được.
+# Khối ads: kế hoạch chạy quảng cáo, đọc trực tiếp từ Google Sheet mỗi lần hỏi (connector ads_sheet bên dưới).
 # House, MISA, Base chưa có dữ liệu/API:
 # mẫu để sẵn ở cuối file (đang là chú thích). Khi có API thì bỏ dấu # ở khối + connector tương ứng,
 # sửa path/params theo tài liệu API thật, đặt URL + token trong .env, rồi restart agent.
@@ -32,6 +33,11 @@ scopes:
     source: postgres
     tables: ["nvl.*"]
 
+  ads:
+    title: "Kế hoạch quảng cáo (Google Sheet)"
+    source: api
+    connector: ads_sheet
+
   # house:
   #   title: "Nyna House"
   #   source: api
@@ -47,7 +53,7 @@ role_scopes:
   manager: ["*"]
   staff: []
 
-# ------------------------------------------------------------------ kết nối API (mẫu, chưa dùng)
+# ------------------------------------------------------------------ kết nối API HTTP (type: http, mặc định)
 # Bí mật (URL, token) KHÔNG ghi ở đây mà đặt trong .env, file này chỉ ghi TÊN biến môi trường.
 #   base_url_env : biến chứa địa chỉ gốc, ví dụ HOUSE_API_BASE_URL=https://api.house.example.com
 #   auth.type    : header (token trong header) | query (token trong tham số URL, khai báo `param`) | none
@@ -61,8 +67,34 @@ role_scopes:
 #       result_path : (tuỳ chọn) đường dẫn tới phần dữ liệu trong JSON trả về, ví dụ "data.items"
 # Connector chưa có URL trong .env thì agent được báo "chưa cấu hình", không gọi đi đâu cả.
 
-connectors: {}
-# connectors:
+# ------------------------------------------------------------------ Google Sheet (type: google_sheet)
+#   sheet_id_env : TÊN biến trong .env chứa ID sheet (phần giữa /d/ và /edit trên link). Sheet công khai thì
+#                  ai có ID là đọc được, nên ID để trong .env, không ghi ở đây.
+#   auth.type    : none            -> đọc link xuất CSV công khai (sheet phải chia sẻ "ai có link đều xem được")
+#                  service_account -> Sheets API v4 (sheet riêng tư). Cần: tạo service account + bật Google Sheets API
+#                                     trong Google Cloud, tải file khoá JSON lên máy chạy bot (ngoài thư mục git),
+#                                     ghi đường dẫn vào .env (key_file_env), chia sẻ sheet cho email service account
+#                                     (quyền Viewer), pip install google-auth, rồi restart agent.
+#   cache_seconds: đọc lại sheet sau bao nhiêu giây (0 = lần hỏi nào cũng đọc lại)
+#   tabs         : các tab bot được đọc; gid = số sau "gid=" trên link của tab; description cho agent biết tab chứa gì
+connectors:
+  ads_sheet:
+    type: google_sheet
+    sheet_id_env: ADS_SHEET_ID
+    auth: {type: none}
+    # auth: {type: service_account, key_file_env: GOOGLE_SA_KEY_FILE}   # khi chuyển sheet sang riêng tư
+    timeout_seconds: 20
+    cache_seconds: 30
+    tabs:
+      ke_hoach_qc:
+        gid: 1772096914
+        description: >-
+          Kế hoạch chạy quảng cáo (Facebook, Instagram...), mỗi dòng một bài quảng cáo: STT, Đã set (TRUE = đã
+          lên quảng cáo), Đã tắt (TRUE = đã tắt), Mục tiêu (Tương tác/Tiếp cận/Tin nhắn), Nền tảng, Content (nội
+          dung bài), Media (link ảnh/video/bài), Đối tượng khu vực, Ngân sách hàng ngày (đồng/ngày), NOTE Hiệu quả.
+          Đang chạy = Đã set TRUE và Đã tắt FALSE. Sheet không có cột ngày.
+
+# Mẫu connector HTTP (chưa dùng; bỏ dấu # rồi đặt dưới mục connectors: ở trên):
 #   house:
 #     base_url_env: HOUSE_API_BASE_URL
 #     auth: {type: header, header: Authorization, value_env: HOUSE_API_TOKEN, prefix: "Bearer "}

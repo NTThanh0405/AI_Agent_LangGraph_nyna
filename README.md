@@ -20,15 +20,16 @@ kèm số liệu hoặc gửi link dashboard. Mỗi sáng bot tự gửi **báo 
 3. [Lệnh Telegram](#lệnh-telegram)
 4. [Phân quyền](#phân-quyền)
 5. [Kho NVL](#kho-nvl)
-6. [Dashboard](#dashboard)
-7. [Báo cáo sáng](#báo-cáo-sáng)
-8. [Tri thức nghiệp vụ và prompt](#tri-thức-nghiệp-vụ-và-prompt)
-9. [Cài đặt](#cài-đặt)
-10. [Biến môi trường](#biến-môi-trường)
-11. [Vận hành](#vận-hành)
-12. [Kiểm thử và đánh giá](#kiểm-thử-và-đánh-giá)
-13. [Xử lý sự cố](#xử-lý-sự-cố)
-14. [Trạng thái và việc còn dở](#trạng-thái-và-việc-còn-dở)
+6. [Google Sheet (khối ads)](#google-sheet-khối-ads)
+7. [Dashboard](#dashboard)
+8. [Báo cáo sáng](#báo-cáo-sáng)
+9. [Tri thức nghiệp vụ và prompt](#tri-thức-nghiệp-vụ-và-prompt)
+10. [Cài đặt](#cài-đặt)
+11. [Biến môi trường](#biến-môi-trường)
+12. [Vận hành](#vận-hành)
+13. [Kiểm thử và đánh giá](#kiểm-thử-và-đánh-giá)
+14. [Xử lý sự cố](#xử-lý-sự-cố)
+15. [Trạng thái và việc còn dở](#trạng-thái-và-việc-còn-dở)
 
 ---
 
@@ -122,6 +123,8 @@ Reviewer lỗi hoặc quá giờ thì không chặn câu trả lời.
 | coder | `nvl_report` | Kho NVL bằng các file `app/agent/queries/nvl_*.sql` (xem [Kho NVL](#kho-nvl)) |
 | coder | `get_period_events`, `get_business_targets`, `get_date_range`, `get_business_knowledge` | Tri thức: sự kiện trong kỳ, mục tiêu, đổi cụm thời gian, tài liệu nghiệp vụ |
 | coder | `list_tables`, `describe_table`, `get_sample_rows`, `run_select_query` | Tự viết `SELECT` khi tool trên không trả lời được; `list_tables` liệt kê cả `dwh` và `nvl` (lọc theo quyền) |
+| coder | `read_google_sheet` | Đọc trực tiếp một tab Google Sheet của khối API (hiện là `ads`, xem [Google Sheet](#google-sheet-khối-ads)); chỉ gắn khi `scopes.yaml` có khối Google Sheet |
+| coder | `list_business_apis`, `call_business_api` | Gọi endpoint HTTP của khối API (house, misa... khi có); chỉ gắn khi `scopes.yaml` có connector `type: http` |
 
 Tool đọc database đều kiểm tra quyền của người hỏi. Mỗi lượt, system prompt ghi rõ vai trò và các khối dữ liệu
 người hỏi được xem ("Khối dữ liệu được xem: coffee (Nyna Coffee (iPOS)), nvl (Kho nguyên vật liệu (NVL))."). Cụm "cùng kỳ năm ngoái/tháng trước"
@@ -194,7 +197,7 @@ Thread báo cáo sáng không tính vào hạn mức và giữ 3 ngày. Tin gử
 | Tầng | Cách hoạt động | Nơi khai báo |
 |---|---|---|
 | Role | `boss`, `manager`: xem mọi bảng trong `dwh` và `nvl`. `staff`: mặc định không xem gì | `ROLE_TABLES` trong `app/agent/permissions.py`, `role_scopes` trong `config/scopes.yaml` |
-| Khối dữ liệu | Dữ liệu chia theo khối. Hiện có `coffee` (bán hàng iPOS, `dwh.*`) và `nvl` (kho nguyên vật liệu, `nvl.*`); `house`, `base` (qua API) để sẵn mẫu | `config/scopes.yaml` |
+| Khối dữ liệu | Dữ liệu chia theo khối. Hiện có `coffee` (bán hàng iPOS, `dwh.*`), `nvl` (kho nguyên vật liệu, `nvl.*`) và `ads` (kế hoạch quảng cáo, Google Sheet); `house`, `base` (qua API) để sẵn mẫu | `config/scopes.yaml` |
 | Schema cấm | `nvl_raw` (Excel iPOS thô) bị chặn với **mọi** role, mọi khối cấp riêng, kể cả khi `DB_SCHEMA` đặt nhầm. Viết cứng trong code, không mở được bằng cấu hình | `BLOCKED_SCHEMAS` trong `app/db/guard.py` |
 | Cấp riêng cho staff | Boss/manager cấp khối bằng `/capquyen`, có thể đặt hạn; hiệu lực ngay | bảng `agent_state.scope_grants` |
 | Cấp quản trị | `owner` đúng 1 người; `admin` tối đa 5 người; còn lại là thường | cột `admin_level` trong `agent_state.users` |
@@ -253,6 +256,29 @@ Số liệu kho cập nhật theo lần nạp file, không liên tục như bán
 - "Giá vốn" luôn là giá vốn hệ thống tính trong `nvl` (bình quân gia quyền tháng), không dùng `dwh.fact_sale_items.cost_price`.
 - Dashboard kho: trang `kho_nvl` (tồn kho ngày cuối kỳ, nhập mua, tiêu hao định mức, hao hụt; xem [Dashboard](#dashboard)).
   Câu hỏi kho chi tiết hơn (hao hụt theo kỳ kiểm kê, giá mua lệch, điều chuyển) thì trả lời bằng số liệu trong tin nhắn.
+
+---
+
+## Google Sheet (khối ads)
+
+Khối `ads` là sheet kế hoạch chạy quảng cáo (bài nào đang chạy/đã tắt, nền tảng, mục tiêu, nội dung, đối tượng,
+ngân sách hàng ngày). Bot **đọc sheet ngay lúc được hỏi** bằng tool `read_google_sheet` (giữ bản đọc 30 giây,
+`cache_seconds`), không chép vào database. Ví dụ: "đang chạy bao nhiêu quảng cáo Facebook, tổng ngân sách mỗi ngày?".
+
+- Khai báo: khối `ads` + connector `ads_sheet` (`type: google_sheet`) trong `config/scopes.yaml`; ID sheet đặt trong
+  `.env` (`ADS_SHEET_ID`, phần giữa `/d/` và `/edit` trên link); mỗi tab bot được đọc khai báo `gid` và mô tả.
+- Quyền: boss/manager xem được; staff cần `/capquyen <id> ads`.
+- Tool lọc dòng theo cột (không phân biệt hoa thường/dấu; ô tích TRUE/FALSE và số phải bằng đúng), chọn cột, bỏ các
+  dòng chỉ có STT/ô tích, và tự cộng các cột số (vd ngân sách) để LLM không phải tự cộng. Analyst đánh dấu
+  `ready_tool = read_google_sheet` nên câu hỏi quảng cáo chạy bằng model rẻ.
+- **Hiện tại** (`auth: {type: none}`): đọc link xuất CSV công khai, sheet phải chia sẻ "ai có link đều xem được".
+  Ai có link cũng đọc được kế hoạch và ngân sách.
+- **Chuyển sheet sang riêng tư** (không sửa code):
+  1. Google Cloud: tạo project, bật **Google Sheets API**, tạo service account, tải file khoá JSON.
+  2. Chép file khoá lên máy chạy bot (ngoài thư mục git), thêm vào `.env`: `GOOGLE_SA_KEY_FILE=C:\...\nyna-sa.json`.
+  3. Chia sẻ sheet cho email service account (`...@....iam.gserviceaccount.com`) quyền **Viewer**, rồi tắt chia sẻ link.
+  4. `config/scopes.yaml`: đổi `auth: {type: none}` thành `auth: {type: service_account, key_file_env: GOOGLE_SA_KEY_FILE}`.
+  5. `pip install -r requirements.txt` (cần `google-auth`) rồi restart `NynaAgent`.
 
 ---
 
@@ -583,6 +609,10 @@ APP_PORT=8080
 DASHBOARD_WEB_HOST=127.0.0.1
 DASHBOARD_WEB_PORT=8081
 
+# --- Google Sheet (khối ads, config/scopes.yaml) ---
+ADS_SHEET_ID=                        # ID sheet kế hoạch quảng cáo (phần giữa /d/ và /edit trên link)
+# GOOGLE_SA_KEY_FILE=C:\keys\nyna-sa.json   # chỉ khi chuyển sheet sang riêng tư (auth service_account)
+
 # --- Đường dẫn cấu hình (tuỳ chọn, mặc định trong config/) ---
 # AGENTS_CONFIG= SCOPES_CONFIG= REPORTS_CONFIG= TARGETS_CONFIG= THRESHOLDS_CONFIG=
 
@@ -596,7 +626,7 @@ CLOUDFLARED_IMAGE_TAG=latest         # nên ghim phiên bản đang chạy ổn
 | File | Nội dung | Khi sửa |
 |---|---|---|
 | `config/agents.yaml` | Model, `effort`, `max_steps`, timeout, `max_tokens` từng agent; `coder.fast_model` / `fast_effort` (đường rẻ khi có `ready_tool`); `max_handoffs` | Restart |
-| `config/scopes.yaml` | Khối dữ liệu, quyền mặc định theo role, connector API (mẫu) | Restart |
+| `config/scopes.yaml` | Khối dữ liệu, quyền mặc định theo role, connector API (Google Sheet `ads_sheet`; HTTP mẫu) | Restart |
 | `config/reports.yaml` | Mẫu báo cáo sáng trong git (`managers: {}`) | — |
 | `config/reports.local.yaml` | Báo cáo sáng thật: ai nhận (Telegram ID), mục nào, mấy giờ (không commit) | Tự nạp trong 1 phút (tạo lần đầu: restart) |
 | `config/targets.yaml` | Mục tiêu kinh doanh theo tháng, dùng cho báo cáo sáng và chat (đang để `null`) | Tự nạp |
@@ -663,17 +693,15 @@ GROUP BY 1 ORDER BY 2 DESC LIMIT 50;
 
 ```bash
 pip install -r requirements-dev.txt
-pytest --ignore=tests/test_api_tools.py
+pytest
 # test nạp app.config cần ANTHROPIC_API_KEY, TELEGRAM_BOT_TOKEN, DB_PASSWORD (giá trị giả cũng được)
 ```
-
-Phải kèm `--ignore=tests/test_api_tools.py`: file này import `api_tools.py` chưa có, chạy `pytest` trơn sẽ dừng ngay
-ở bước nạp test.
 
 | Test | Kiểm tra |
 |---|---|
 | `test_guard.py` | SQL tấn công, schema mặc định, chỉ cho SELECT |
 | `test_permissions.py`, `test_scopes.py` | Quyền theo role và khối dữ liệu |
+| `test_sheet_tools.py`, `test_api_tools.py` | Tool đọc Google Sheet (lọc, cộng, cache, quyền, service account) và tool gọi API HTTP; không gọi mạng thật |
 | `test_nvl_access.py` | Chặn `nvl_raw` (guard + quyền), quyền khối `nvl`, `list_tables`, tool `nvl_report`, coder nhận `nvl_context.md` |
 | `test_boss_manager_commands.py` | Lệnh quản trị, `/capquyen`, `/thuhoi`, `/quyen` |
 | `test_periods.py` | "Tuần này/tháng này" ở các ngày biên |
@@ -715,6 +743,8 @@ Chấm đúng/sai so với số liệu từ `queries/`, đúng đường đi tro
 | psycopg lỗi về event loop trên Windows | Đang chạy thẳng `uvicorn`; phải chạy `python run_windows.py agent` |
 | "Không có quyền truy cập..." | Bảng ngoài `dwh`/`nvl`, hoặc staff chưa được `/capquyen <id> coffee` (bán hàng) / `/capquyen <id> nvl` (kho) |
 | "Không được truy cập schema 'nvl_raw'" | Đúng thiết kế: `nvl_raw` bị chặn với mọi người, dùng bảng đã làm sạch trong `nvl` |
+| "Không đọc được Google Sheet ... không còn đọc được qua link công khai" | Chủ sheet đã tắt chia sẻ link: bật lại, hoặc chuyển sang service account (xem [Google Sheet](#google-sheet-khối-ads)) |
+| "... chưa được cấu hình (ADS_SHEET_ID trống)" | Thiếu `ADS_SHEET_ID` trong `.env` của máy chạy bot; thêm rồi restart |
 | Bot từ chối câu hỏi kho NVL dù là boss/manager | Chưa restart agent sau khi cập nhật `config/scopes.yaml` (khối `nvl`) |
 | Truy vấn bị huỷ vì quá lâu | Thu hẹp kỳ; hoặc tăng `DB_STATEMENT_TIMEOUT_MS` có cân nhắc. Nên có index trên `fact_sales(tran_date)` |
 | Log báo `managers.xx: khoá phải là Telegram ID dạng số` | Khoá manager phải là số. Đừng che ID trong `reports.yaml`; ghi ID thật vào `config/reports.local.yaml` (không commit) |
@@ -733,6 +763,7 @@ Chấm đúng/sai so với số liệu từ `queries/`, đúng đường đi tro
 - [x] Bot Telegram: polling, allowlist trong DB, phiên chat, lệnh quản trị, rate limit, audit
 - [x] Graph v2: supervisor (luật) + analyst + coder + dashboard (code, không LLM) + chat, cấu hình model từng agent
 - [x] Phân quyền role + khối dữ liệu (`coffee`, `nvl`), cấp quyền cho staff bằng lệnh; chặn cứng `nvl_raw`
+- [x] Khối `ads`: đọc trực tiếp Google Sheet kế hoạch quảng cáo (`read_google_sheet`)
 - [x] Kho NVL: tri thức `nvl_context.md` cho coder, tool `nvl_report` (7 file SQL), `list_tables` thấy schema `nvl`
 - [x] Báo cáo sáng cho boss và manager + `/reply`, đường tắt "báo cáo hôm nay"; so với mục tiêu từ `targets.yaml`
 - [x] Dashboard: template + 8 trang có sẵn (gồm trang Kho NVL) + chế độ tự khai báo, gửi link qua Cloudflare Tunnel; chạy 24/7 bằng Windows Service
@@ -740,8 +771,9 @@ Chấm đúng/sai so với số liệu từ `queries/`, đúng đường đi tro
 
 Còn dở hoặc chưa nối:
 
-- [ ] `app/agent/tools/api_tools.py` (gọi API khối house/misa/base) chưa có; `tests/test_api_tools.py` và một test
-      trong `test_graph_flow.py` đang lỗi vì thiếu file này.
+- [ ] Khối house/misa/base qua API HTTP: tool `call_business_api` đã có, còn chờ API thật để khai báo connector.
+- [ ] Tool Google Sheet (`read_google_sheet`) đã chạy với sheet thật ở chế độ công khai; chế độ service account mới
+      kiểm bằng test giả (chưa thử với khoá thật).
 - [ ] 7 file `nvl_*.sql` mới kiểm qua `guard`, **chưa chạy trên DB thật**.
 - [ ] Tỉ lệ chi phí NVL / doanh thu (food cost %) chưa chốt công thức.
 - [ ] `targets.yaml` và các ngưỡng cờ của `thresholds.yaml` còn để trống (chủ doanh nghiệp điền mục tiêu tháng).

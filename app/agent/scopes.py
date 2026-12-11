@@ -1,7 +1,10 @@
 # app/agent/scopes.py
 # Quyền theo KHỐI dữ liệu (coffee / house / misa...), khai báo trong config/scopes.yaml.
 #   - Khối postgres: cho xem một nhóm bảng (permissions.py cộng các bảng này vào quyền của staff).
-#   - Khối api: cho gọi các endpoint của một connector (app/agent/tools/api_tools.py).
+#   - Khối api: lấy dữ liệu qua một connector (app/agent/tools/api_tools.py). Connector có 2 loại:
+#       type: http          (mặc định) gọi các endpoint HTTP JSON khai báo sẵn -> tool call_business_api
+#       type: google_sheet  đọc các tab của một Google Sheet -> tool read_google_sheet
+#                           auth none = link công khai (CSV), service_account = Sheets API v4 (sheet riêng tư)
 # Người dùng có khối nào = khối theo role (role_scopes) + khối được cấp riêng còn hạn (grants.py, chỉ staff).
 # File cấu hình sai thì báo lỗi ngay khi khởi động (load_scopes_config gọi trong app/main.py).
 
@@ -52,6 +55,26 @@ class Connector:
 
 
 @dataclass(frozen=True)
+class SheetTab:
+    name: str
+    gid: int                       # số sau "gid=" trên link của tab
+    description: str
+
+
+@dataclass(frozen=True)
+class SheetConnector:
+    """Google Sheet. ID sheet nằm trong .env (ai có ID + sheet công khai là đọc được, coi như bí mật)."""
+    name: str
+    sheet_id_env: str
+    auth_type: str                 # none (link công khai) | service_account (Sheets API v4)
+    key_file_env: str = ""         # biến .env chứa đường dẫn file khoá JSON của service account
+    timeout_seconds: int = 20
+    cache_seconds: int = 30        # đọc lại sheet sau bao nhiêu giây (0 = mỗi lần hỏi đều đọc lại)
+    tabs: dict[str, SheetTab] = field(default_factory=dict)
+    type: str = "google_sheet"
+
+
+@dataclass(frozen=True)
 class Scope:
     name: str
     title: str
@@ -64,7 +87,7 @@ class Scope:
 class ScopesConfig:
     scopes: dict[str, Scope]
     role_scopes: dict[str, frozenset[str]]
-    connectors: dict[str, Connector]
+    connectors: dict[str, "Connector | SheetConnector"]
 
     def names(self) -> list[str]:
         return sorted(self.scopes)
@@ -79,6 +102,14 @@ class ScopesConfig:
 
     def api_scopes(self) -> list[str]:
         return sorted(n for n, s in self.scopes.items() if s.source == "api")
+
+    def sheet_scopes(self) -> list[str]:
+        """Khối api có connector là Google Sheet."""
+        return [n for n in self.api_scopes() if isinstance(self.connectors[self.scopes[n].connector], SheetConnector)]
+
+    def http_scopes(self) -> list[str]:
+        """Khối api có connector gọi HTTP endpoint."""
+        return [n for n in self.api_scopes() if isinstance(self.connectors[self.scopes[n].connector], Connector)]
 
     def db_scopes(self) -> list[str]:
         return sorted(n for n, s in self.scopes.items() if s.source == "postgres")
@@ -95,10 +126,46 @@ def _req_str(raw: dict, key: str, where: str) -> str:
     return v.strip()
 
 
-def _parse_connector(name: str, raw: dict) -> Connector:
+_SHEET_ID_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+
+
+def _parse_sheet_connector(name: str, raw: dict) -> SheetConnector:
+    where = f"connectors.{name}"
+    sheet_id_env = _req_str(raw, "sheet_id_env", where)
+    if not _SHEET_ID_ENV_RE.match(sheet_id_env):
+        raise ScopeConfigError(f"{where}.sheet_id_env là TÊN biến môi trường (vd ADS_SHEET_ID), không phải ID sheet")
+    auth = raw.get("auth") or {"type": "none"}
+    a_type = str(auth.get("type", "none")).lower()
+    if a_type not in ("none", "service_account"):
+        raise ScopeConfigError(f"{where}.auth.type phải là none hoặc service_account")
+    key_file_env = _req_str(auth, "key_file_env", f"{where}.auth") if a_type == "service_account" else ""
+    tabs: dict[str, SheetTab] = {}
+    for tab_name, tab in (raw.get("tabs") or {}).items():
+        tw = f"{where}.tabs.{tab_name}"
+        if not _NAME_RE.match(str(tab_name)) or not isinstance(tab, dict):
+            raise ScopeConfigError(f"{tw}: tên phải là chữ thường/số/gạch dưới")
+        gid = tab.get("gid")
+        if isinstance(gid, bool) or not isinstance(gid, int) or gid < 0:
+            raise ScopeConfigError(f"{tw}.gid phải là số (số sau 'gid=' trên link của tab)")
+        tabs[tab_name] = SheetTab(tab_name, gid, _req_str(tab, "description", tw))
+    if not tabs:
+        raise ScopeConfigError(f"{where}: chưa khai báo tab nào")
+    timeout = int(raw.get("timeout_seconds", 20))
+    cache = int(raw.get("cache_seconds", 30))
+    if not 1 <= timeout <= 120 or not 0 <= cache <= 3600:
+        raise ScopeConfigError(f"{where}: timeout_seconds 1-120, cache_seconds 0-3600")
+    return SheetConnector(name, sheet_id_env, a_type, key_file_env, timeout, cache, tabs)
+
+
+def _parse_connector(name: str, raw: dict) -> "Connector | SheetConnector":
     where = f"connectors.{name}"
     if not isinstance(raw, dict):
         raise ScopeConfigError(f"{where} phải là mục cấu hình")
+    c_type = str(raw.get("type", "http")).lower()
+    if c_type == "google_sheet":
+        return _parse_sheet_connector(name, raw)
+    if c_type != "http":
+        raise ScopeConfigError(f"{where}.type phải là http hoặc google_sheet")
     auth = raw.get("auth") or {"type": "none"}
     a_type = str(auth.get("type", "none")).lower()
     if a_type not in ("header", "query", "none"):

@@ -84,9 +84,11 @@ async def test_data_question_runs_analyst_coder_chat(llms):
     # messages chỉ có hội thoại thật: không lẫn tool_use/tool_result
     assert [type(m).__name__ for m in out["messages"]] == ["HumanMessage", "AIMessage"]
     assert out["brief"]["period_start"] and out["brief"]["period_start"] == out["brief"]["period_end"]  # "hôm qua" -> 1 ngày
-    from app.agent.tools import API_TOOL_NAMES, TOOLS_BY_AGENT
-    # chưa có khối API: coder nhận đúng tool khai báo trong TOOLS_BY_AGENT, không có tool gọi API
-    assert f["coder"].bound == [t.name for t in TOOLS_BY_AGENT["coder"] if t.name not in API_TOOL_NAMES]
+    from app.agent.tools import TOOLS_BY_AGENT
+    # cấu hình thật chỉ có khối Google Sheet (ads): coder có read_google_sheet, không có tool gọi API HTTP
+    assert f["coder"].bound == [t.name for t in TOOLS_BY_AGENT["coder"]
+                                if t.name not in {"list_business_apis", "call_business_api"}]
+    assert "read_google_sheet" in f["coder"].bound
     assert {"run_select_query", "business_snapshot", "explain_change"} <= set(f["coder"].bound)
     assert any(isinstance(m, ToolMessage) for m in out["coder_messages"])
     sys_prompt = C.extract_text(f["supervisor"].calls[0][0].content)
@@ -189,8 +191,9 @@ async def test_coder_gets_api_tools_only_when_api_scopes_exist(llms, api_scopes_
     f = llms(analyst=[AnalystOutput(question="x", intent="lookup")], coder=[AIMessage(content="n")],
              designer=[], supervisor=[AIMessage(content="ok")])
     await run(build_graph(ALL_TOOLS), "doanh thu house tuần này")
-    assert f["coder"].bound == ["list_tables", "describe_table", "run_select_query",
-                                "list_business_apis", "call_business_api"]
+    # cấu hình giả chỉ có khối API HTTP (house, misa): có tool gọi API, không có tool đọc Google Sheet
+    assert f["coder"].bound[-2:] == ["list_business_apis", "call_business_api"]
+    assert "read_google_sheet" not in f["coder"].bound and "run_select_query" in f["coder"].bound
 
 
 # ------------------------------------------------------------------ đường rẻ của coder (ready_tool)

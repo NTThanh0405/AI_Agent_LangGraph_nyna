@@ -26,12 +26,13 @@ from app.agent.nodes.supervisor import END_MARK, route_from_supervisor, supervis
 from app.agent.models import AgentConfigError, load_agents_config
 from app.agent.state import AgentState
 from app.agent.scopes import load_scopes_config
-from app.agent.tools import API_TOOL_NAMES, TOOLS_BY_AGENT
+from app.agent.tools import TOOLS_BY_AGENT
+from app.agent.tools.api_tools import unused_api_tools
 
 
 def _tools_for(agent: str, allowed: Optional[set[str]]) -> list[BaseTool]:
-    # Chưa có khối dữ liệu API nào (hiện chỉ có coffee) thì không gắn tool gọi API: đỡ token, LLM khỏi gọi nhầm
-    skip = set() if load_scopes_config().api_scopes() else API_TOOL_NAMES
+    # Chỉ gắn tool API cho loại khối đang khai báo (HTTP / Google Sheet): đỡ token, LLM khỏi gọi nhầm
+    skip = unused_api_tools(load_scopes_config())
     return [t for t in TOOLS_BY_AGENT.get(agent, [])
             if (allowed is None or t.name in allowed) and t.name not in skip]
 
