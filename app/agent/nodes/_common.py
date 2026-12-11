@@ -107,7 +107,9 @@ def system_message(agent_prompt: str, config: RunnableConfig, docs: Iterable[Opt
 def brief_section(brief: Optional[dict]) -> Optional[str]:
     if not brief:
         return None
-    return "Bản tóm tắt phân tích (JSON):\n" + json.dumps(brief, ensure_ascii=False)
+    # clarify_question chỉ dành cho supervisor (hỏi lại người dùng); coder/chat không cần thấy
+    shown = {k: v for k, v in brief.items() if k != "clarify_question"}
+    return "Bản tóm tắt phân tích (JSON):\n" + json.dumps(shown, ensure_ascii=False)
 
 
 def tool_results_text(loop: Iterable[BaseMessage]) -> str:

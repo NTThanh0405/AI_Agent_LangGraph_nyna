@@ -7,6 +7,8 @@
 #   analyst -> dashboard -> coder -> chat                   câu hỏi số liệu có kèm biểu đồ
 #   analyst -> coder -> chat                                câu hỏi số liệu
 #   analyst báo intent "other" (không cần dữ liệu) -> chat luôn
+#   analyst thấy câu hỏi mơ hồ (brief.clarify_question) -> gửi câu hỏi lại rồi END (không coder, không chat).
+#     Mỗi lần chỉ hỏi lại 1 lượt: lượt ngay sau câu hỏi lại thì làm tiếp với cách hiểu hợp lý nhất (notes).
 # Quá max_handoffs thì chuyển thẳng sang chat để chốt câu trả lời bằng những gì đã có.
 
 from langchain_core.messages import AIMessage
@@ -17,6 +19,7 @@ from app.agent.nodes import router_rules
 from app.agent.nodes._common import last_human_text
 
 END_MARK = "end"
+CLARIFY = "clarify"
 
 
 def wants_visual(brief: dict) -> bool:
@@ -30,6 +33,8 @@ def decide_next(state: dict, cfg: AgentsConfig) -> str:
     brief = state.get("brief")
     if brief is None:
         return "analyst"
+    if brief.get("clarify_question") and state.get("may_clarify", True):
+        return CLARIFY
     if brief.get("intent") == "other":
         return "chat"
     if wants_visual(brief) and not state.get("dashboard_done"):
@@ -45,7 +50,12 @@ async def supervisor_node(state: dict, config: RunnableConfig) -> dict:
     handoffs = state.get("handoffs") or 0
     update: dict = {"handoffs": handoffs + 1}
 
-    if handoffs == 0:  # đường tắt chỉ xét ở lần đầu của lượt
+    if handoffs == 0:
+        # Lượt trước vừa hỏi lại -> lượt này không hỏi lại nữa (tránh hỏi vòng vòng). Mặc định lượt này chưa hỏi.
+        update["may_clarify"] = not state.get("clarify_asked")
+        update["clarify_asked"] = False
+        state = {**state, **update}
+        # đường tắt chỉ xét ở lần đầu của lượt
         rule = router_rules.match_rule(last_human_text(state["messages"]))
         if rule == "smalltalk":
             return {**update, "next_agent": "chat", "brief": {"question": last_human_text(state["messages"]), "intent": "other"}}
@@ -58,7 +68,11 @@ async def supervisor_node(state: dict, config: RunnableConfig) -> dict:
             brief = router_rules.dashboard_brief(last_human_text(state["messages"]))
             return {**update, "next_agent": "dashboard", "brief": brief}
 
-    return {**update, "next_agent": decide_next(state, load_agents_config())}
+    nxt = decide_next(state, load_agents_config())
+    if nxt == CLARIFY:  # câu hỏi lại do Analyst viết là câu trả lời của lượt này: không tốn thêm lần gọi LLM
+        question = state["brief"]["clarify_question"]
+        return {**update, "next_agent": END_MARK, "clarify_asked": True, "messages": [AIMessage(content=question)]}
+    return {**update, "next_agent": nxt}
 
 
 def route_from_supervisor(state: dict) -> str:

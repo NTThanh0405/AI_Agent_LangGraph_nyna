@@ -15,6 +15,8 @@ MAX_RESULT_ROWS = 200  # khớp db_max_rows trong config.py
 MAX_CHART_POINTS = 500
 # Tool SQL viết sẵn có thể trả lời TRỌN một câu hỏi. Analyst đánh dấu (AnalysisBrief.ready_tool) thì Coder
 # chạy bằng model rẻ (agents.yaml: coder.fast_model) và không cần ví dụ SQL.
+MAX_CLARIFY_CHARS = 600
+
 READY_TOOLS = ("business_snapshot", "compare_periods", "analyze_trend", "explain_change", "nvl_report",
                "read_google_sheet")
 
@@ -42,6 +44,18 @@ class AnalysisBrief(_Base):
     dashboard_pages: list[str] = Field(default_factory=list, max_length=8)
     notes: str = Field(default="", max_length=1000)        # lưu ý nghiệp vụ (ngày lễ, khuyến mãi...)
     ready_tool: Optional[str] = None                       # một trong READY_TOOLS, hoặc None = cần tự viết SQL
+    # Câu hỏi mơ hồ tới mức trả lời sẽ sai/vô dụng: câu hỏi lại người dùng (supervisor gửi rồi dừng lượt, không chạy
+    # coder). None = đủ thông tin. Các trường khác vẫn điền theo cách hiểu hợp lý nhất (dùng khi không được hỏi lại).
+    clarify_question: Optional[str] = None
+
+    @field_validator("clarify_question", mode="before")
+    @classmethod
+    def _short_clarify(cls, v):
+        """Rỗng -> None; quá dài thì cắt (không làm hỏng cả bản tóm tắt)."""
+        if not isinstance(v, str) or not v.strip():
+            return None
+        v = v.strip()
+        return v if len(v) <= MAX_CLARIFY_CHARS else v[:MAX_CLARIFY_CHARS].rstrip() + "…"
 
     @field_validator("ready_tool", mode="before")
     @classmethod

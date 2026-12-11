@@ -94,10 +94,18 @@ Telegram (boss / manager / staff)
 | Bước | Node | Việc làm | Model mặc định |
 |---|---|---|---|
 | 1 | `supervisor` | Điều phối bằng luật, **không gọi LLM**. Câu chào hỏi đi thẳng tới `chat`; "báo cáo hôm nay" dựng ngay báo cáo như bản 7h sáng; "dashboard", "dashboard tổng quan tuần trước/tháng này" (và `/dashboard` không kèm gì) dựng ngay trang tổng quan, bỏ qua cả Analyst | — |
-| 2 | `analyst` | Đổi câu hỏi thành `AnalysisBrief` (intent, chỉ số, chiều, bộ lọc, cụm thời gian, `ready_tool`). Cụm thời gian được `periods.py` đổi ra ngày | Haiku |
+| 2 | `analyst` | Đổi câu hỏi thành `AnalysisBrief` (intent, chỉ số, chiều, bộ lọc, cụm thời gian, `ready_tool`). Cụm thời gian được `periods.py` đổi ra ngày. Câu hỏi mơ hồ thì điền `clarify_question` (xem dưới bảng) | Haiku |
 | 3 | `coder` | Lấy số liệu: ưu tiên tool phân tích dùng SQL viết sẵn (`business_snapshot`, `compare_periods`, `analyze_trend`, `explain_change`; kho NVL: `nvl_report`), không đủ thì tự viết `SELECT`. Câu có `ready_tool` (một tool viết sẵn trả lời trọn) chạy bằng `fast_model` và không gửi kèm ví dụ SQL | Sonnet (tự viết SQL) / Haiku (`ready_tool`) |
 | 3' | `dashboard` | Chỉ chạy khi cần biểu đồ/dashboard, **không gọi LLM**: dựng các trang có sẵn (`brief.dashboard_pages`, kỳ trong brief) bằng SQL viết sẵn, trả link. Yêu cầu chỉ là dashboard thì node này viết luôn câu trả lời và kết thúc lượt (không qua Coder, không qua `chat`) | — |
 | 4 | `chat` | Soạn câu trả lời cuối bằng tiếng Việt từ dữ liệu đã thu thập + link dashboard nếu có (prompt `supervisor.md`, model của `supervisor`) | Haiku |
+
+**Hỏi lại khi câu hỏi mơ hồ.** Analyst điền `clarify_question` khi thiếu thông tin không đoán được mà đoán sai thì
+trả lời sai hẳn: đối tượng không rõ ("cửa hàng đó", "bài đó"), không rõ so sánh cái gì, xin đánh giá/quyết định
+("có nên chạy ads tiếp không") mà thiếu đối tượng hoặc tiêu chí. Khi đó `supervisor` gửi câu hỏi lại làm câu trả lời
+của lượt và dừng (chỉ tốn 1 lần gọi Analyst, không chạy coder/chat). Người dùng trả lời ở tin kế tiếp, Analyst ghép
+với câu hỏi gốc trong lịch sử. **Mỗi lần chỉ hỏi lại 1 lượt**: lượt ngay sau câu hỏi lại luôn được trả lời, phần còn
+thiếu thì tự chọn cách hiểu (cờ `clarify_asked` / `may_clarify` trong state). Chỉ thiếu thời gian hoặc có cách hiểu
+thông dụng ("bán chạy" = theo doanh thu) thì không hỏi lại. Trong nhật ký, lượt hỏi lại có tool `hoi_lai`.
 
 Chống lặp: tổng số lần chuyển giữa các agent tối đa `max_handoffs` (8); mỗi worker tối đa `max_steps` vòng tool.
 Lượt lỗi, quá giờ hoặc quá bước thì phiên bị xoá để không để lại hội thoại dở dang.
@@ -706,6 +714,7 @@ pytest
 | `test_boss_manager_commands.py` | Lệnh quản trị, `/capquyen`, `/thuhoi`, `/quyen` |
 | `test_periods.py` | "Tuần này/tháng này" ở các ngày biên |
 | `test_graph_flow.py` | Đường đi trong graph (LLM giả) |
+| `test_clarify.py` | Hỏi lại khi câu hỏi mơ hồ: gửi câu hỏi lại rồi dừng, lượt sau không hỏi lại nữa (LLM giả) |
 | `test_knowledge.py` | Tài liệu nạp đúng; mọi ví dụ SQL qua guard và đúng quyền |
 | `test_reports.py`, `test_report_commands.py`, `test_report_queries.py` | Báo cáo sáng: cấu hình, đúng giờ, không trùng, SQL hợp lệ, boss/manager nhận báo cáo, mục tiêu từ `targets.yaml` |
 | `test_reports_local_config.py` | `reports.local.yaml` được ưu tiên; `reports.yaml` mẫu luôn đọc được |

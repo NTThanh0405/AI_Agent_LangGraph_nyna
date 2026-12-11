@@ -126,6 +126,9 @@ def build_trace(state: Optional[dict], tracker: TurnTracker) -> TurnTrace:
         trace.period_end = brief.get("period_end")
         trace.ready_tool = brief.get("ready_tool")
         trace.tool_calls, trace.sql = tool_calls_of(list(state.get("coder_messages") or []))
+        if state.get("clarify_asked") and brief.get("clarify_question"):  # lượt này chỉ hỏi lại người dùng
+            trace.tool_calls.append({"name": "hoi_lai", "args": {"question": _cut(brief["clarify_question"])},
+                                     "error": False})
         if state.get("dashboard_done"):
             trace.tool_calls.append({"name": "dashboard", "args": {"pages": brief.get("dashboard_pages") or []},
                                      "error": "Link xem" not in (state.get("dashboard_notes") or "")})
