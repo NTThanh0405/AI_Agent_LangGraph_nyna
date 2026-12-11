@@ -25,7 +25,7 @@ def loop_reducer(left, right):
 class AgentState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     user_id: Optional[str]
-    user_role: Optional[str]  # do server tra từ bảng users, quyết định bảng được đọc (permissions.py)
+    user_role: Optional[str]  
 
     # ---- điều phối trong một lượt ----
     brief: Optional[dict[str, Any]]      # AnalysisBrief.model_dump(mode="json")
@@ -37,6 +37,10 @@ class AgentState(TypedDict, total=False):
     coder_messages: Annotated[list[AnyMessage], loop_reducer]
     dashboard_done: bool                 # node dashboard (code, không LLM) đã chạy
     dashboard_notes: Optional[str]       # link + kỳ của dashboard, hoặc lý do không dựng được
+
+    # ---- hỏi lại khi câu hỏi mơ hồ (KHÔNG đặt lại trong new_turn_state: phải nhớ sang lượt sau) ----
+    clarify_asked: bool                  # lượt này (sau khi xong: lượt trước) bot đã hỏi lại người dùng
+    may_clarify: bool                    # lượt này còn được hỏi lại không (False nếu lượt trước vừa hỏi lại)
 
 
 def new_turn_state(user_id: str, role: str, human_message) -> dict:
