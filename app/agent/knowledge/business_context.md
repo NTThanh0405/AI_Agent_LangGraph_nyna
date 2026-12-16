@@ -14,6 +14,8 @@
 - Dữ liệu bán hàng từ hệ thống iPOS, đã gộp vào kho dữ liệu `dwh` (mô hình sao: bảng `dim_*` và `fact_*`). Agent chỉ đọc (SELECT), không ghi.
 - Dữ liệu kho NVL từ các báo cáo Excel kho của iPOS, đã làm sạch và tính toán vào schema `nvl`. Số liệu kho cập nhật theo lần nạp file (không liên tục như bán hàng): luôn nói rõ ngày / kỳ dữ liệu kho đang dùng.
 - Schema `nvl_raw` (file Excel thô) agent KHÔNG được truy vấn và không nhắc tới khi trả lời.
+- Kế hoạch quảng cáo (khối `ads`): Google Sheet do team marketing nhập tay, đọc trực tiếp mỗi lần hỏi bằng `read_google_sheet`. Đây là KẾ HOẠCH hiện tại (bài nào đang chạy, nền tảng, mục tiêu, khu vực, ngân sách ngày), không có ngày và không có số liệu hiệu quả/chi tiêu thật. Định nghĩa trạng thái, ngân sách và các cờ cần nhắc: xem mục "Quảng cáo" trong bảng thuật ngữ.
+- Chi phí & hiệu quả quảng cáo Meta (khối `ads`): báo cáo Adsplus theo ngày × chiến dịch, mỗi page một tab trong cùng Google Sheet (FB Hà Nội "AVENTURE EVERYDAY", FB Sài Gòn "SÀI GÒN", Instagram "IG COFFEE"), đọc bằng tool `ads_performance` / dashboard `chi_phi_ads`. Cấu hình (cột, loại ads, nhóm nội dung, ngân sách & KPI tháng) ở `config/ads_report.yaml`; ngưỡng hợp lý đọc từ tab ngưỡng của Marketing. Định nghĩa chỉ số: mục "Chi phí & hiệu quả quảng cáo" trong bảng thuật ngữ.
 - Đơn vị tiền tệ: VND. Số lớn rút gọn (triệu, tỷ) khi trả lời cho dễ đọc, vẫn nêu số đầy đủ khi người dùng cần.
 - Dữ liệu đồng bộ về DWH có độ trễ. Nếu ngày gần nhất có số thấp bất thường, nói rằng có thể dữ liệu chưa về đủ, không kết luận là bán kém.
 
@@ -71,7 +73,9 @@ Dashboard và biểu đồ CHỈ được dựng từ các trang có sẵn dư�
 | hội viên, khách mới/quay lại | `hoi_vien` (bổ sung) |
 | đơn app bị huỷ, thời gian xác nhận | `don_online` (bổ sung) |
 | kho, nguyên vật liệu, tồn kho, nhập mua, nhà cung cấp, tiêu hao định mức, hao hụt (dạng dashboard) | `kho_nvl` (bổ sung) |
+| chi phí ads, quảng cáo Facebook/Instagram, CPM/CPC/CTR, giá tin nhắn (dạng dashboard) | `chi_phi_ads` (bổ sung) |
 - Trang `kho_nvl` chỉ dành cho người được xem khối kho NVL (schema `nvl`). Tồn kho trên trang là số ngày cuối kỳ; câu hỏi kho chi tiết hơn (hao hụt theo kỳ kiểm kê, giá mua lệch, điều chuyển) thì trả lời bằng số liệu trong tin nhắn.
+- Trang `chi_phi_ads` chỉ dành cho người được xem khối `ads`: tháng của ngày cuối kỳ hỏi, gồm trang Tổng quan tháng (lũy kế so với ngân sách, dự báo, 6 tháng theo page, Ads / Doanh thu, nhóm nội dung, cảnh báo) và Hằng ngày (chọn ngày, lọc page / loại ads / nhóm nội dung).
 - Dashboard là ảnh chụp số liệu tại lúc tạo, không tự cập nhật; link xem được bởi BẤT KỲ AI có link cho tới khi hết hạn.
 
 ## 8. Phân quyền
@@ -112,4 +116,11 @@ Xác nhận xong mục nào thì chuyển câu trả lời lên phần trên (v�
 - Độ trễ đồng bộ dữ liệu về DWH (bao nhiêu phút/giờ)?
 - Ý nghĩa các bảng hội viên, voucher, đặt chỗ.
 - Nguồn mục tiêu doanh thu (bảng trong dwh hay file).
+
+**Về quảng cáo (sheet ads):**
+- Ngân sách hàng ngày là ngân sách đặt trên Ads Manager hay mức dự kiến? Có cột/tab nào ghi ngày bắt đầu, ngày tắt, số tiền đã tiêu không?
+- Kết quả quảng cáo (reach, tin nhắn, chi phí/kết quả) có xuất được ra sheet để bot đọc không? Cột "NOTE Hiệu quả" sẽ ghi theo mẫu nào?
+- Ads / Doanh thu đang chia chi tiêu ads (chưa gồm phí Adsplus + VAT) cho doanh thu toàn chuỗi gồm VAT. Marketing tính theo doanh thu thuần hay gồm VAT, có cộng phí Adsplus không?
+- Cột "Instagram Profile Visits" ở tab IG chỉ 0–16 lượt/ngày (tiêu đề tiếng Việt ghi "Lượt Follow instagram"): đúng là lượt truy cập trang cá nhân? Hiện ads IG chấm theo CPC.
+- Bài "Toàn quốc" là cố ý (nhận diện thương hiệu, đặt hàng số lượng lớn) hay nên giới hạn HN & SG?
 - Quyền `staff`: được xem những bảng nào, cửa hàng nào?

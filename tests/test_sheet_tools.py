@@ -292,7 +292,7 @@ def test_unused_api_tools():
     cfg = parse_scopes_config(SHEET_DATA)
     assert A.unused_api_tools(cfg) == {"list_business_apis", "call_business_api"}
     from tests.conftest import API_SCOPES_DATA
-    assert A.unused_api_tools(parse_scopes_config(API_SCOPES_DATA)) == {"read_google_sheet"}
+    assert A.unused_api_tools(parse_scopes_config(API_SCOPES_DATA)) == {"read_google_sheet", "ads_performance"}
 
 
 def test_list_business_apis_shows_sheet_tabs(sheet):

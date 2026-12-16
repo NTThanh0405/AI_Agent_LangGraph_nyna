@@ -50,7 +50,7 @@ _EXPORT_URL = "https://docs.google.com/spreadsheets/d/{id}/export"
 _SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets/{id}"
 
 HTTP_API_TOOLS = {"list_business_apis", "call_business_api"}
-SHEET_API_TOOLS = {"read_google_sheet"}
+SHEET_API_TOOLS = {"read_google_sheet", "ads_performance"}   # ads_performance đọc tab báo cáo Adsplus
 
 
 class ApiCallError(Exception):
@@ -350,13 +350,19 @@ async def _read_service_account(sheet_id: str, tab: SheetTab, key_file: str, tim
     return [[("" if c is None else str(c)) for c in row] for row in data.get("values", [])]
 
 
+def _sheet_id_env(conn: SheetConnector, tab: SheetTab) -> str:
+    """Tên biến .env chứa ID file sheet của tab (tab có thể nằm ở file khác connector)."""
+    return tab.sheet_id_env or conn.sheet_id_env
+
+
 async def _fetch_sheet_rows(conn: SheetConnector, tab: SheetTab) -> list[list[str]]:
     """Dòng của tab (dòng 1 = tiêu đề), theo cách xác thực trong cấu hình. Lỗi -> ApiCallError."""
-    sheet_id = _env(conn.sheet_id_env)
+    id_env = _sheet_id_env(conn, tab)
+    sheet_id = _env(id_env)
     if not sheet_id:
-        raise ApiCallError(f"chưa được cấu hình ({conn.sheet_id_env} trống)")
+        raise ApiCallError(f"chưa được cấu hình ({id_env} trống)")
     if not _SHEET_ID_RE.match(sheet_id):
-        raise ApiCallError(f"{conn.sheet_id_env} không phải ID Google Sheet hợp lệ (chỉ phần giữa /d/ và /edit)")
+        raise ApiCallError(f"{id_env} không phải ID Google Sheet hợp lệ (chỉ phần giữa /d/ và /edit)")
     if conn.auth_type == "service_account":
         key_file = _env(conn.key_file_env)
         if not key_file:
@@ -368,7 +374,7 @@ async def _fetch_sheet_rows(conn: SheetConnector, tab: SheetTab) -> list[list[st
 async def _sheet_rows_cached(conn: SheetConnector, tab: SheetTab) -> tuple[list[list[str]], datetime, float]:
     """(dòng, lúc đọc, số giây kể từ lúc đọc). Giữ bản đọc cache_seconds giây để nhiều câu hỏi liền nhau
     không đọc lại sheet."""
-    key = (conn.name, tab.name, _env(conn.sheet_id_env), conn.auth_type)
+    key = (conn.name, tab.name, _env(_sheet_id_env(conn, tab)), conn.auth_type)
     lock = _SHEET_LOCKS.setdefault(key, asyncio.Lock())
     async with lock:
         hit = _SHEET_CACHE.get(key)
@@ -544,8 +550,9 @@ async def read_google_sheet(config: RunnableConfig, scope: str = "", tab: str = 
                             max_rows: int = 100) -> str:
     """Đọc dữ liệu MỚI NHẤT của một tab Google Sheet thuộc khối dữ liệu API (vd kế hoạch quảng cáo), ngay lúc hỏi.
 
-    - scope: tên khối (vd "ads"); tab: tên tab trong khối. Bỏ trống khi khối/tab chỉ có một; sai tên thì tool
-      trả danh sách khối/tab đọc được.
+    - scope: tên khối (vd "ads"); tab: tên tab trong khối. Bỏ trống scope khi chỉ có một khối; bỏ trống tab = tab
+      đầu tiên của khối (khối ads: kế hoạch quảng cáo). Sai tên thì tool trả danh sách khối/tab đọc được.
+      Chi phí / hiệu quả quảng cáo Meta theo ngày: dùng tool ads_performance, không đọc thẳng các tab báo cáo.
     - filters: lọc dòng, {tên cột: giá trị}, không phân biệt hoa thường/dấu; ô chứa giá trị là khớp, riêng ô
       tích TRUE/FALSE và số phải bằng đúng. Vd {"Nền tảng": "Facebook", "Đã tắt": "FALSE"}.
     - columns: chỉ lấy các cột này (bỏ trống = mọi cột). Nên bỏ cột nội dung dài khi chỉ cần đếm/cộng.
@@ -566,7 +573,7 @@ async def read_google_sheet(config: RunnableConfig, scope: str = "", tab: str = 
             return f"Người hỏi không có quyền xem khối {scope}."
         return f"Chưa chọn đúng khối Google Sheet ('{scope}'). Đọc được:\n{_sheet_menu(cfg, allowed)}"
     conn: SheetConnector = cfg.connectors[cfg.scopes[scope].connector]
-    if not tab and len(conn.tabs) == 1:
+    if not tab and conn.tabs:  # bỏ trống = tab đầu tiên khai báo (khối ads: kế hoạch quảng cáo)
         tab = next(iter(conn.tabs))
     t = conn.tabs.get(tab)
     if t is None:

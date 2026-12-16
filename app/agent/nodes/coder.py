@@ -26,7 +26,7 @@ def ready_tool(state: dict):
 
 
 def fast_docs(state: dict) -> list:
-    if ready_tool(state) == "read_google_sheet":  # đọc Google Sheet: không cần quy tắc SQL
+    if ready_tool(state) in ("read_google_sheet", "ads_performance"):  # đọc Google Sheet: không cần quy tắc SQL
         return [knowledge.glossary()]
     docs = [knowledge.glossary(), knowledge.sql_rules()]
     if ready_tool(state) == "nvl_report":

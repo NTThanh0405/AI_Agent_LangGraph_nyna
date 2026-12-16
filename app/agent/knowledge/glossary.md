@@ -87,5 +87,30 @@
 - Chi phí NVL theo định mức của một kỳ: SUM(`nvl.fact_theoretical_usage.cost_amount`) với `status IN ('OK','RESALE_1_1')`. Luôn báo kèm độ phủ định mức (tỉ lệ dòng bán đã trừ được NVL); độ phủ thấp thì chi phí này thấp hơn thực tế.
 - Tỉ lệ chi phí NVL / doanh thu (food cost %): chưa chốt công thức với chủ doanh nghiệp. Doanh thu (`final_amount`) đã GỒM VAT còn giá vốn NVL thì không, nên nếu người dùng hỏi, nói rõ đang chia cho doanh thu gồm VAT và đây là số tham khảo.
 
+## Quảng cáo (khối `ads`, Google Sheet kế hoạch quảng cáo)
+- Nguồn: tab "ke_hoach_qc" đọc trực tiếp bằng `read_google_sheet`, mỗi dòng một bài quảng cáo. KHÔNG có trong database, không viết SQL.
+- Trạng thái: **Đang chạy** = `Đã set` TRUE và `Đã tắt` FALSE. **Đã tắt** = `Đã tắt` TRUE. **Chưa lên** (kế hoạch/nháp) = `Đã set` FALSE và có nội dung. Dòng chỉ có STT/ô tích là dòng trống, không đếm.
+- Ngân sách hàng ngày: VND/ngày, dấu chấm là phân cách hàng nghìn ("80.000" = 80 nghìn ₫). Tổng ngân sách ngày = cộng cột này của các bài **đang chạy** (bài đã tắt / chưa lên không tính). Ô trống = "chưa ghi ngân sách", KHÔNG coi là 0 và phải nêu tên/STT bài đó.
+- Ngân sách ước tính tháng = tổng ngân sách ngày × 30. Luôn nói rõ đây là ước tính theo kế hoạch, KHÔNG phải số tiền đã chi: sheet không có ngày bắt đầu/kết thúc hay chi tiêu thực tế.
+- Phân rã nên báo: số bài + ngân sách ngày theo `Nền tảng` (Facebook/Instagram), theo `Mục tiêu` (Tương tác/Tiếp cận/Tin nhắn), theo khu vực; tỉ trọng ngân sách từng nhóm.
+- Khu vực ghi tay, gộp khi đếm: "HN" = Hà Nội; "SG" = Sài Gòn/TP.HCM; "HN & SG", "HN&SG", "HN-SG", "Hà Nội và Sài Gòn" là cùng một nhóm. Cửa hàng chỉ có ở Hà Nội và TP.HCM, nên bài nhắm "Toàn quốc" cần nêu là có thể tốn ngân sách ngoài khu vực có cửa hàng.
+- Hiệu quả: tab kế hoạch KHÔNG có lượt tiếp cận, tương tác, tin nhắn, CPM, CPC hay chi phí thực (số đó ở mục "Chi phí & hiệu quả quảng cáo" bên dưới, tool `ads_performance`). Cột `NOTE Hiệu quả` trống thì nói "chưa có ghi nhận hiệu quả", không tự đánh giá bài nào hiệu quả hơn. Không tính ROAS bằng doanh thu `dwh`: doanh thu không gắn được với bài quảng cáo; nếu người dùng muốn đặt cạnh doanh thu thì chỉ là tham khảo, không kết luận nhân quả.
+- Cờ cần nhắc khi phân tích (chỉ nêu khi thấy trong dữ liệu):
+  - Bài **đang chạy** có nội dung theo mùa/sự kiện đã qua so với hôm nay (Tết, "tháng 3", "hè", "mùa thu"...): đề nghị kiểm tra có nên tắt.
+  - Bài đang chạy trùng nội dung/tiêu đề với bài khác: có thể chồng đối tượng, tự cạnh tranh nhau.
+  - Bài đang chạy thiếu ngân sách hoặc thiếu khu vực.
+  - Bài chưa lên (`Đã set` FALSE) có nội dung: nêu để người dùng biết đang chờ.
+  - Mọi bài cùng một mức ngân sách bất kể mục tiêu: chỉ nêu là quan sát, không tự đề xuất mức ngân sách.
+
+## Chi phí & hiệu quả quảng cáo (Meta Ads, tool `ads_performance`, dashboard `chi_phi_ads`)
+- Nguồn: báo cáo Adsplus theo ngày × chiến dịch (mỗi page một tab). Tên chiến dịch "Adsplus | Page | Mã | Loại | Tên bài": Loại `TT` = tương tác, `Mess` = tin nhắn, `IG` = Instagram; loại khác (vd Threads) vẫn cộng chi tiêu nhưng không chấm.
+- Chi tiêu = số Adsplus báo, CHƯA gồm phí dịch vụ Adsplus 15% và VAT 8%. Số 2–3 ngày gần nhất có thể còn được Adsplus cập nhật lại.
+- Công thức (cộng tiền và lượt trước, chia sau; không lấy trung bình các tỉ lệ): CPM = chi tiêu ÷ hiển thị × 1.000; CTR = click ÷ hiển thị; CPC = chi tiêu ÷ click; giá tương tác = chi tiêu ads TT ÷ tương tác ads TT; giá tin nhắn = chi tiêu ads Mess ÷ tin nhắn ads Mess; tần suất = hiển thị ÷ tiếp cận (chỉ cho một chiến dịch một ngày: tiếp cận không cộng được).
+- Chấm theo ngưỡng hợp lý của Marketing (tab ngưỡng, cột COFFEE): chi phí cao hơn cận trên = Xấu, thấp hơn cận dưới = Tốt, trong khoảng = Đạt; CTR ngược lại. Mỗi loại ads chấm theo đúng mục tiêu (TT theo giá tương tác, Mess theo giá tin nhắn, IG theo CPC). Thẻ toàn tài khoản dùng ngưỡng Facebook.
+- Chiến dịch ngoài ngưỡng (cảnh báo): có chi tiêu mà chỉ số chính xấu hơn cận trên, hoặc chi tiền mà 0 kết quả; xếp theo mức vượt (chỉ số ÷ cận trên).
+- Lũy kế tháng: Ads TB/ngày = lũy kế ÷ số ngày đã chạy; dự báo cả tháng = TB/ngày × số ngày trong tháng; kế hoạch/ngày = ngân sách tháng ÷ số ngày trong tháng. Ngân sách tháng = KPI doanh thu × tỉ lệ Ads/Doanh thu mục tiêu (config/ads_report.yaml) khi chưa ghi sẵn.
+- Ads / Doanh thu = chi phí ads lũy kế ÷ doanh thu toàn chuỗi cùng kỳ (doanh thu như mục Doanh thu ở trên). "1đ ads → Xđ doanh thu" là nghịch đảo. Đây KHÔNG phải ROAS: doanh thu không gắn được với từng chiến dịch.
+- Nhóm nội dung (Không gian, Chi nhánh, Sản phẩm, Workshop, Mùa & ưu đãi, Khác) xếp theo từ khoá trong tên bài, cấu hình ở config/ads_report.yaml.
+
 ## Mục tiêu (Target)
 - Chưa có nguồn dữ liệu mục tiêu trong hệ thống. Người dùng hỏi về mục tiêu thì nói rõ là chưa có số liệu mục tiêu.

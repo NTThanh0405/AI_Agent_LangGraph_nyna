@@ -10,22 +10,124 @@
 #   - impact: tác động dự kiến lên doanh số; scope: kênh/cửa hàng bị ảnh hưởng (all nếu toàn hệ thống).
 #   - verified: false nếu ngày chỉ là ước tính, cần xác nhận lại (ví dụ lịch nghỉ lễ do nhà nước công bố sau).
 #   - Cập nhật thủ công mỗi khi có khuyến mãi hoặc dịp mới; thiếu thì agent sẽ thiếu bối cảnh.
+#   - Sửa file này xong phải restart agent (file được nạp một lần lúc khởi động).
+#
+# Ngày âm lịch (Tết, Giỗ Tổ, Trung thu) tính theo âm lịch Việt Nam (múi giờ +7).
+# Ngày lễ nghỉ ghi theo Bộ luật Lao động: lễ trùng cuối tuần thì nghỉ bù ngày làm việc kế tiếp.
+# Kỳ nghỉ dài do nhà nước công bố từng năm (hoán đổi ngày làm việc) ghi verified: false nếu chưa chắc.
+# Tác động (impact) là dự kiến chung cho chuỗi cà phê, KHÔNG phải số liệu đã đo; agent chỉ dùng làm giả thuyết.
 
 events:
   # ------------------------------------------------------------ 2026
+  - name: Tết Dương lịch
+    start: 2026-01-01
+    end: 2026-01-01
+    type: holiday
+    impact: lượng khách thay đổi theo vị trí cửa hàng; nhiều nơi nghỉ liền đến hết Chủ nhật 04/01
+    scope: all
+    verified: true
+
+  - name: Cao điểm trước Tết Nguyên đán
+    start: 2026-02-03
+    end: 2026-02-13
+    type: shopping
+    impact: tiệc tất niên, đặt đơn số lượng lớn tăng
+    scope: all
+    verified: false  # ước tính
+
+  - name: Tết Nguyên đán Bính Ngọ (mùng 1 = 17/02/2026)
+    start: 2026-02-14
+    end: 2026-02-22
+    type: holiday
+    impact: nghỉ 9 ngày; khách về quê, đơn app giảm; một số cửa hàng có thể giảm giờ mở cửa; sau Tết hồi phục dần
+    scope: all
+    verified: false  # kiểm lại lịch nghỉ chính thức
+
+  - name: Valentine (trùng kỳ nghỉ Tết)
+    start: 2026-02-14
+    end: 2026-02-14
+    type: shopping
+    impact: trùng ngày đầu nghỉ Tết nên tác động khó tách riêng
+    scope: all
+    verified: true
+
+  - name: Ngày Quốc tế Phụ nữ
+    start: 2026-03-08
+    end: 2026-03-08
+    type: shopping
+    impact: có thể tăng đơn nhóm, quà tặng đồ uống
+    scope: all
+    verified: true
+
+  - name: Giỗ Tổ Hùng Vương (10/3 âm lịch, nghỉ bù thứ Hai)
+    start: 2026-04-26
+    end: 2026-04-27
+    type: holiday
+    impact: 26/4 là Chủ nhật nên nghỉ bù 27/4; lượng khách thay đổi theo vị trí cửa hàng
+    scope: all
+    verified: true
+
+  - name: Giải phóng miền Nam 30/4 và Quốc tế Lao động 1/5
+    start: 2026-04-30
+    end: 2026-05-03
+    type: holiday
+    impact: nghỉ liền thứ Năm đến Chủ nhật; nhiều người đi du lịch, khu văn phòng vắng
+    scope: all
+    verified: true
+
+  - name: Ngày Quốc tế Thiếu nhi
+    start: 2026-06-01
+    end: 2026-06-01
+    type: shopping
+    impact: tăng khách gia đình có trẻ em
+    scope: all
+    verified: true
+
+  - name: Quốc khánh 2/9
+    start: 2026-09-02
+    end: 2026-09-02
+    type: holiday
+    impact: nghỉ 2 ngày (2/9 và một ngày liền kề theo thông báo của nhà nước); lượng khách thay đổi theo vị trí
+    scope: all
+    verified: false  # chưa rõ ngày nghỉ thứ hai là 1/9 hay 3/9
+
+  - name: Ngày đôi 9/9
+    start: 2026-09-09
+    end: 2026-09-09
+    type: shopping
+    impact: các sàn và app giao đồ ăn khuyến mãi, có thể tăng đơn online
+    scope: online
+    verified: true
+
+  - name: Tết Trung thu (15/8 âm lịch)
+    start: 2026-09-25
+    end: 2026-09-25
+    type: shopping
+    impact: tăng khách đi chơi buổi tối, quà tặng; tuần trước Trung thu khu phố cổ đông
+    scope: all
+    verified: true
+
+  - name: Ngày đôi 10/10
+    start: 2026-10-10
+    end: 2026-10-10
+    type: shopping
+    impact: các sàn và app giao đồ ăn khuyến mãi, có thể tăng đơn online
+    scope: online
+    verified: true
+
   - name: Ngày Phụ nữ Việt Nam
     start: 2026-10-20
     end: 2026-10-20
     type: shopping
-    impact: tăng sức mua quà tặng, mỹ phẩm, thời trang
+    impact: có thể tăng đơn nhóm, quà tặng đồ uống
     scope: all
     verified: true
 
-  - name: Ngày Nhà giáo Việt Nam
-    start: 2026-11-20
-    end: 2026-11-20
+  - name: Halloween
+    start: 2026-10-31
+    end: 2026-10-31
     type: shopping
-    impact: tăng nhẹ nhóm quà tặng, hoa
+    impact: tăng khách trẻ đi chơi buổi tối
     scope: all
     verified: true
 
@@ -33,15 +135,31 @@ events:
     start: 2026-11-11
     end: 2026-11-11
     type: shopping
-    impact: tăng mạnh đơn online do các sàn khuyến mãi lớn
+    impact: các sàn và app giao đồ ăn khuyến mãi lớn, có thể tăng đơn online
     scope: online
     verified: true
+
+  - name: Ngày Nhà giáo Việt Nam
+    start: 2026-11-20
+    end: 2026-11-20
+    type: shopping
+    impact: tăng nhẹ đơn nhóm, quà tặng
+    scope: all
+    verified: true
+
+  - name: Ngày Văn hóa Việt Nam
+    start: 2026-11-24
+    end: 2026-11-24
+    type: holiday
+    impact: ngày nghỉ có hưởng lương (nếu áp dụng từ 2026); khu văn phòng vắng, khu vui chơi có thể đông hơn
+    scope: all
+    verified: false  # xác nhận năm 2026 người lao động có được nghỉ ngày này không
 
   - name: Black Friday
     start: 2026-11-27
     end: 2026-11-29
     type: shopping
-    impact: tăng mạnh đơn online và giá trị đơn trung bình; tuần sau có thể giảm
+    impact: khuyến mãi lớn trên sàn và app giao đồ ăn, có thể tăng đơn online
     scope: all
     verified: true
 
@@ -57,7 +175,7 @@ events:
     start: 2026-12-24
     end: 2026-12-25
     type: shopping
-    impact: tăng lượng khách tại cửa hàng, nhất là trung tâm thương mại
+    impact: tăng khách tại cửa hàng buổi tối, khu trung tâm đông
     scope: all
     verified: true
 
@@ -66,23 +184,23 @@ events:
     start: 2027-01-01
     end: 2027-01-01
     type: holiday
-    impact: lượng khách thay đổi theo vị trí cửa hàng
+    impact: rơi vào thứ Sáu, nghỉ liền đến Chủ nhật 03/01; lượng khách thay đổi theo vị trí cửa hàng
     scope: all
     verified: true
 
-  - name: Cao điểm mua sắm trước Tết Nguyên đán
+  - name: Cao điểm trước Tết Nguyên đán
     start: 2027-01-20
     end: 2027-02-04
     type: shopping
-    impact: tăng mạnh doanh thu, giỏ hàng lớn hơn bình thường
+    impact: tiệc tất niên, đặt đơn số lượng lớn tăng
     scope: all
     verified: false  # ước tính, điều chỉnh theo thực tế
 
-  - name: Tết Nguyên đán Đinh Mùi
+  - name: Tết Nguyên đán Đinh Mùi (mùng 1 = 06/02/2027)
     start: 2027-02-04
     end: 2027-02-10
     type: holiday
-    impact: nhiều cửa hàng đóng hoặc giảm giờ mở cửa, doanh thu giảm mạnh; sau Tết hồi phục dần
+    impact: khách về quê, đơn app giảm; một số cửa hàng có thể giảm giờ mở cửa; sau Tết hồi phục dần
     scope: all
     verified: false  # chờ lịch nghỉ chính thức do nhà nước công bố
 
@@ -90,7 +208,7 @@ events:
     start: 2027-02-14
     end: 2027-02-14
     type: shopping
-    impact: tăng quà tặng, hoa, mỹ phẩm
+    impact: tăng khách đi theo cặp, buổi tối
     scope: all
     verified: true
 
@@ -98,21 +216,199 @@ events:
     start: 2027-03-08
     end: 2027-03-08
     type: shopping
-    impact: tăng sức mua quà tặng, mỹ phẩm, thời trang
+    impact: có thể tăng đơn nhóm, quà tặng đồ uống
     scope: all
     verified: true
 
-  # ------------------------------------------------------------ MẪU: sự kiện riêng của công ty
-  # Bỏ dấu # và điền thông tin thật. Các mục dưới đây chỉ là ví dụ, không phải dữ liệu thật.
+  - name: Giỗ Tổ Hùng Vương (10/3 âm lịch)
+    start: 2027-04-16
+    end: 2027-04-16
+    type: holiday
+    impact: rơi vào thứ Sáu, nghỉ liền 3 ngày cuối tuần
+    scope: all
+    verified: true
+
+  - name: Giải phóng miền Nam 30/4 và Quốc tế Lao động 1/5 (nghỉ bù thứ Hai)
+    start: 2027-04-30
+    end: 2027-05-03
+    type: holiday
+    impact: 1/5 là thứ Bảy nên nghỉ bù 3/5; nghỉ liền 4 ngày, nhiều người đi du lịch
+    scope: all
+    verified: true
+
+  - name: Ngày Quốc tế Thiếu nhi
+    start: 2027-06-01
+    end: 2027-06-01
+    type: shopping
+    impact: tăng khách gia đình có trẻ em
+    scope: all
+    verified: true
+
+  - name: Quốc khánh 2/9
+    start: 2027-09-02
+    end: 2027-09-02
+    type: holiday
+    impact: nghỉ 2 ngày (2/9 và một ngày liền kề theo thông báo của nhà nước); lượng khách thay đổi theo vị trí
+    scope: all
+    verified: false  # chưa rõ ngày nghỉ thứ hai
+
+  - name: Ngày đôi 9/9
+    start: 2027-09-09
+    end: 2027-09-09
+    type: shopping
+    impact: các sàn và app giao đồ ăn khuyến mãi, có thể tăng đơn online
+    scope: online
+    verified: true
+
+  - name: Tết Trung thu (15/8 âm lịch)
+    start: 2027-09-15
+    end: 2027-09-15
+    type: shopping
+    impact: tăng khách đi chơi buổi tối, quà tặng; tuần trước Trung thu khu phố cổ đông
+    scope: all
+    verified: true
+
+  - name: Ngày đôi 10/10
+    start: 2027-10-10
+    end: 2027-10-10
+    type: shopping
+    impact: các sàn và app giao đồ ăn khuyến mãi, có thể tăng đơn online
+    scope: online
+    verified: true
+
+  - name: Ngày Phụ nữ Việt Nam
+    start: 2027-10-20
+    end: 2027-10-20
+    type: shopping
+    impact: có thể tăng đơn nhóm, quà tặng đồ uống
+    scope: all
+    verified: true
+
+  - name: Halloween
+    start: 2027-10-31
+    end: 2027-10-31
+    type: shopping
+    impact: tăng khách trẻ đi chơi buổi tối
+    scope: all
+    verified: true
+
+  - name: Ngày độc thân 11/11
+    start: 2027-11-11
+    end: 2027-11-11
+    type: shopping
+    impact: các sàn và app giao đồ ăn khuyến mãi lớn, có thể tăng đơn online
+    scope: online
+    verified: true
+
+  - name: Ngày Nhà giáo Việt Nam
+    start: 2027-11-20
+    end: 2027-11-20
+    type: shopping
+    impact: tăng nhẹ đơn nhóm, quà tặng
+    scope: all
+    verified: true
+
+  - name: Ngày Văn hóa Việt Nam
+    start: 2027-11-24
+    end: 2027-11-24
+    type: holiday
+    impact: ngày nghỉ có hưởng lương (nếu áp dụng); khu văn phòng vắng, khu vui chơi có thể đông hơn
+    scope: all
+    verified: false  # xác nhận có phải ngày nghỉ không
+
+  - name: Black Friday
+    start: 2027-11-26
+    end: 2027-11-28
+    type: shopping
+    impact: khuyến mãi lớn trên sàn và app giao đồ ăn, có thể tăng đơn online
+    scope: all
+    verified: true
+
+  - name: Ngày đôi 12/12
+    start: 2027-12-12
+    end: 2027-12-12
+    type: shopping
+    impact: tăng đơn online
+    scope: online
+    verified: true
+
+  - name: Giáng sinh
+    start: 2027-12-24
+    end: 2027-12-25
+    type: shopping
+    impact: tăng khách tại cửa hàng buổi tối, khu trung tâm đông
+    scope: all
+    verified: true
+
+  # ------------------------------------------------------------ KHUYẾN MÃI CỦA NYNA (CẦN ĐIỀN NGÀY)
+  # Các chương trình dưới đây lấy từ sheet kế hoạch quảng cáo, nhưng sheet không ghi ngày.
+  # Điền start/end thật rồi bỏ dấu # (mục nào không chạy thì xoá). Chưa điền thì agent không biết có chương trình.
   #
-  # - name: Khuyến mãi tri ân khách hàng thân thiết
-  #   start: 2026-11-15
-  #   end: 2026-11-17
+  # - name: "BST Tết Mã Lệ Phi Xuân: tặng móc khoá Mupi (hoá đơn từ 159k có món Yuzu, 7h-17h, Nguyên Hồng & Nguyễn Trãi)"
+  #   start: 2026-01-XX
+  #   end: 2026-02-XX
   #   type: promotion
-  #   impact: giảm giá 20% cho hội viên; dự kiến tăng đơn nhưng giảm biên lợi nhuận
+  #   impact: tăng giá trị đơn và món dòng Yuzu tại Nguyên Hồng, Nguyễn Trãi
+  #   scope: "store: Nguyên Hồng, Nguyễn Trãi"
+  #   verified: true
+  #
+  # - name: "Tết: tặng bộ bài Mupi Royale cho hoá đơn từ 399k có món Yuzu"
+  #   start: 2026-01-XX
+  #   end: 2026-02-XX
+  #   type: promotion
+  #   impact: tăng đơn giá trị lớn, món dòng Yuzu
   #   scope: all
   #   verified: true
   #
+  # - name: "Đặt càng nhiều deal càng iu: giảm tới 20% đơn số lượng lớn + quà BST Mã-zic"
+  #   start: 2026-01-XX
+  #   end: 2026-02-XX
+  #   type: promotion
+  #   impact: tăng đơn số lượng lớn (tất niên, tân niên), giảm biên lợi nhuận
+  #   scope: all
+  #   verified: true
+  #
+  # - name: "Say hi tháng 3: tặng móc hoa phiên bản giới hạn"
+  #   start: 2026-03-XX
+  #   end: 2026-03-XX
+  #   type: promotion
+  #   impact: ...
+  #   scope: all
+  #   verified: true
+  #
+  # - name: "Giảm 50% ly thứ 2"
+  #   start: 2026-XX-XX
+  #   end: 2026-XX-XX
+  #   type: promotion
+  #   impact: tăng số món/đơn, giảm giá trị trung bình mỗi món
+  #   scope: all
+  #   verified: true
+  #
+  # - name: "Deal Focus Hours (workdate 24h)"
+  #   start: 2026-XX-XX
+  #   end: 2026-XX-XX
+  #   type: promotion
+  #   impact: tăng khách khung giờ áp dụng
+  #   scope: all
+  #   verified: true
+  #
+  # - name: "Deal hè"
+  #   start: 2026-XX-XX
+  #   end: 2026-XX-XX
+  #   type: promotion
+  #   impact: ...
+  #   scope: all
+  #   verified: true
+  #
+  # - name: "Giảm 50% Oolong Tiramisu, độc quyền ShopeeFood"
+  #   start: 2026-XX-XX
+  #   end: 2026-XX-XX
+  #   type: promotion
+  #   impact: tăng đơn ShopeeFood và món Oolong Tiramisu
+  #   scope: "channel: ShopeeFood"
+  #   verified: true
+
+  # ------------------------------------------------------------ MẪU: thay đổi vận hành
   # - name: Đóng cửa sửa chữa cửa hàng A
   #   start: 2026-11-09
   #   end: 2026-11-12

@@ -17,8 +17,10 @@ MAX_CHART_POINTS = 500
 # chạy bằng model rẻ (agents.yaml: coder.fast_model) và không cần ví dụ SQL.
 MAX_CLARIFY_CHARS = 600
 
+# Trang dashboard chi phí Ads (Google Sheet khối ads), dựng riêng bằng tools/ads_dashboard.py, không nằm trong PAGE_NAMES.
+ADS_PAGE = "chi_phi_ads"
 READY_TOOLS = ("business_snapshot", "compare_periods", "analyze_trend", "explain_change", "nvl_report",
-               "read_google_sheet")
+               "read_google_sheet", "ads_performance")
 
 
 class _Base(BaseModel):
@@ -71,7 +73,7 @@ class AnalysisBrief(_Base):
         """Bỏ tên trang lạ (LLM viết sai) thay vì làm hỏng cả bản tóm tắt; giữ thứ tự, bỏ trùng."""
         from app.agent.tools.dashboard_presets import PAGE_NAMES
 
-        allowed = set(PAGE_NAMES) | {"custom"}
+        allowed = set(PAGE_NAMES) | {"custom", ADS_PAGE}
         out: list[str] = []
         for name in v:
             n = (name or "").strip().lower()

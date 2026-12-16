@@ -1,0 +1,130 @@
+# config/ads_report.yaml
+# Cấu hình báo cáo + dashboard CHI PHÍ ADS (Meta: Facebook + Instagram) của NYNA Coffee.
+# Theo tài liệu "Dashboard chi phí Ads NYNA Coffee" (Marketing, 09/12/2026). Đọc bởi app/agent/tools/ads_config.py.
+#
+#   - TỰ NẠP LẠI khi file đổi (so mtime), không cần restart. File sai: giữ bản đã nạp trước đó + ghi log.
+#   - Số tiền: VND. null = chưa đặt (không bao giờ tự đoán KPI, ngân sách, ngưỡng).
+#   - Marketing đổi KPI tháng / từ khoá nhóm nội dung: sửa file này. Ngưỡng hợp lý đọc từ tab sheet "ads_nguong".
+
+# ------------------------------------------------------------------ nguồn số liệu
+# Các tab Google Sheet (khai báo trong config/scopes.yaml) chứa số Meta Ads theo NGÀY × CHIẾN DỊCH, mỗi tab một page.
+source:
+  scope: ads                 # khối dữ liệu: ai có quyền khối ads mới xem được
+  tabs:                      # tab -> page (tên page phải có trong mục pages bên dưới)
+    ads_hn: "AVENTURE EVERYDAY"
+    ads_sg: "SÀI GÒN"
+    ads_ig: "IG COFFEE"
+  thresholds_tab: ads_nguong # tab ngưỡng hợp lý; đọc lỗi thì dùng mục thresholds bên dưới
+  thresholds_brand: COFFEE   # cột thương hiệu trong tab ngưỡng
+  # Tên cột: mỗi trường liệt kê các tên có thể gặp (không phân biệt hoa thường / dấu / khoảng trắng); tên đứng
+  # trước được ưu tiên. Dòng nào có đủ cột ngày + chiến dịch + chi tiêu là dòng tiêu đề cho các dòng bên dưới nó
+  # (tab Adsplus có 2 dòng tiêu đề Việt + Anh; dòng tiếng Anh sát dữ liệu là dòng đúng - ở tab IG dòng tiếng Việt
+  # bị lệch cột click/CPC). Dòng "Tổng" và dòng không phải chiến dịch được bỏ qua.
+  # LƯU Ý: cột "Ngân sách chi tiêu" / Amount Spent của Adsplus là số tiền ĐÃ CHI trong ngày (không phải ngân sách đặt).
+  columns:
+    ngay: ["Day", "Ngày", "Date", "Reporting starts"]
+    tong_ngay: ["Tổng chi tiêu theo ngày"]           # cột A: có số = dòng đầu của một ngày mới
+    chien_dich: ["Campaign Name", "Tên chiến dịch", "Campaign"]
+    chi_tieu: ["Amount Spent", "Ngân sách chi tiêu", "Amount spent (VND)", "Chi tiêu", "Spend"]
+    hien_thi: ["Impressions", "Hiển thị", "Lượt hiển thị"]
+    tiep_can: ["Reach", "Tiếp cận", "Người tiếp cận"]
+    click: ["Clicks (All)", "Lượt click", "Clicks"]
+    tuong_tac: ["Post Engagement", "Lượt tương tác", "Tương tác"]
+    tin_nhan: ["Messaging Conversations Started", "Tin nhắn", "Tin nhắn mới"]
+    luot_ig: ["Instagram Profile Visits", "Lượt truy cập trang cá nhân Instagram"]
+    # Chỉ dùng để SUY RA click khi tab không có cột click (tab Sài Gòn chỉ có Link Clicks): click = chi tiêu ÷ CPC.
+    cpc: ["CPC (All)", "CPC"]
+  # Ngày: dd/mm (không năm) hoặc dd/mm/yyyy; ô trống = cùng ngày với dòng trên. Không có năm thì suy từ thứ tự dòng
+  # (dòng cuối là ngày gần nhất không quá hôm nay; đi ngược lên, mỗi lần tháng tăng là lùi một năm).
+  # Một ngày mới bắt đầu khi ô ngày đổi HOẶC ô "Tổng chi tiêu theo ngày" có số. Ngày ghi trùng / lùi so với ngày
+  # trước mà ô tổng có số (gõ nhầm, vd hai lần "20/07") được hiểu là ngày kế tiếp và báo cảnh báo kèm số dòng.
+
+# ------------------------------------------------------------------ phân loại chiến dịch
+# Mẫu tên: Adsplus | Page | Mã ngày | Loại | Tên bài   (vd: Adsplus | Fresh Coffee Beans | 5.12 | Mess | Workshop - Inbox NYNA)
+campaign_name:
+  separator: "|"
+  type_part: 4       # đoạn thứ mấy là loại ads (đếm từ 1)
+  post_part: 5       # đoạn thứ mấy là tên bài (từ đoạn này về sau)
+# Loại ads -> mô tả + kết quả chính dùng để chấm: tuong_tac | tin_nhan | luot_ig | click (CPC).
+# Loại lạ (vd Threads) vẫn tính chi tiêu, không chấm.
+ad_types:
+  TT: {label: "Tương tác", result: tuong_tac}
+  Mess: {label: "Tin nhắn", result: tin_nhan}
+  # IG: tài liệu Marketing chấm theo "chi phí / lượt truy cập trang IG" (result: luot_ig, ngưỡng 800–1.500đ).
+  # Cột "Instagram Profile Visits" ở tab IG chỉ 0–16 lượt/ngày (tiêu đề tiếng Việt ghi "Lượt Follow instagram") nên
+  # tạm chấm theo CPC (result: click) như bản mẫu; xác nhận cột này đúng là lượt truy cập trang thì đổi sang luot_ig.
+  IG: {label: "Instagram", result: click}
+# Page: label hiện trên dashboard, platform chọn cột ngưỡng (Facebook / Instagram).
+pages:
+  - {name: "AVENTURE EVERYDAY", label: "FB Hà Nội", platform: Facebook}
+  - {name: "SÀI GÒN", label: "FB Sài Gòn", platform: Facebook}
+  - {name: "IG COFFEE", label: "Instagram", platform: Instagram}
+
+# ------------------------------------------------------------------ nhóm nội dung (tab 10)
+# Từ khoá trong tên bài -> nhóm. Không phân biệt hoa thường / dấu / kiểu chữ đặc biệt (𝐈𝐭'𝐬 = It's). Xét lần lượt,
+# khớp nhóm đầu tiên. Bài mới không khớp từ khoá nào rơi vào nhóm "Khác": thêm từ khoá vào đây.
+content_groups:
+  - name: "Không gian"
+    keywords: ["boardgame", "tổ hợp cafe", "giải trí", "ngày làm - đêm chơi", "check-in", "quán cà phê",
+               "học có hội", "làm có đội", "tường thông"]
+    revenue_source: "Tại chỗ + Day Pass"
+  - name: "Chi nhánh"
+    keywords: ["NYNA Trần Hưng Đạo", "NYNA Nguyễn Trãi", "NYNA Minh Khai", "NYNA Nguyễn Khắc Cần", "NYNA Nguyên Hồng"]
+    revenue_source: "Tại chỗ"
+  - name: "Sản phẩm"
+    keywords: ["cà phê chai", "Pù Luông"]
+    revenue_source: "Ship về nhà (chạy ads)"
+    kpi_source: "Ship về nhà (chạy ads)"
+  - name: "Workshop"
+    keywords: ["workshop"]
+    revenue_source: "Không gian workshop"
+    kpi_source: "Không gian workshop"
+  - name: "Mùa & ưu đãi"
+    keywords: ["mùa đông", "it's time", "hoá đơn", "combo"]
+    revenue_source: "Tại chỗ"
+  - name: "Đơn lớn"
+    keywords: ["cuối năm trăm việc đổ dồn"]
+    revenue_source: "Ship về nhà (chạy ads) – đơn lớn, mang về online"
+    kpi_source: "Ship về nhà (chạy ads)"
+other_group: "Khác"
+
+# ------------------------------------------------------------------ ngưỡng hợp lý DỰ PHÒNG [thấp, cao]
+# Bình thường đọc từ tab ads_nguong (cột COFFEE). Chỉ dùng mục này khi đọc tab đó lỗi.
+# CTR viết bằng %, các chỉ số còn lại bằng đồng.
+thresholds:
+  Facebook:
+    cpm: [20000, 35000]
+    ctr: [2, 6]
+    cpc: [400, 1100]
+    cost_per_engagement: [600, 1200]
+    cost_per_message: [20000, 40000]
+  Instagram:
+    cpm: [20000, 35000]
+    ctr: [1.5, 3]
+    cpc: [1000, 2000]
+    cost_per_ig_visit: [800, 1500]
+
+# ------------------------------------------------------------------ KPI tháng (tab 7) - mỗi tháng một mục
+# revenue_kpi: KPI doanh thu toàn chuỗi; ads_to_revenue: Ads / Doanh thu mục tiêu (0.0226 = 2,26%);
+# ads_budget: ngân sách ads FB/IG cả tháng; null = tự tính revenue_kpi × ads_to_revenue.
+monthly_kpi:
+  "2026-12":
+    revenue_kpi: 2526500000
+    ads_to_revenue: 0.0226
+    ads_budget: null
+    status: "Đề xuất"
+    note: "Ads/DT = tỉ lệ thực tế T11 (49,4tr / 2.18 tỷ)"
+
+# ------------------------------------------------------------------ KPI doanh thu theo nguồn (tab 8)
+revenue_sources:
+  "2026-12":
+    - {name: "Tại chỗ", kpi: 1214797700}
+    - {name: "Tại chỗ dùng cốc giấy", kpi: 1013126500}
+    - {name: "Mang về", kpi: 111060000}
+    - {name: "Ship về nhà (chạy ads)", kpi: 10000000}
+    - {name: "Day Pass", kpi: 15000000}
+    - {name: "Không gian workshop", kpi: 28000000}
+    - {name: "Zalo Mini App", kpi: 5053000}
+    - {name: "GrabFood", kpi: 113623460}
+    - {name: "ShopeeFood", kpi: 20999889}
+    - {name: "Xanh SM", kpi: 4334151}

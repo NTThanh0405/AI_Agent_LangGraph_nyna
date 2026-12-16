@@ -347,8 +347,16 @@ async def _save(title: str, built: list[dict], user_id: Optional[str], role: Opt
         "dashboards": built,
     }
     # render_html thoát < > & U+2028 U+2029 nên dữ liệu không thể đóng thẻ <script> hay chèn HTML
-    html = render_html(payload)
+    url = await save_html(render_html(payload))
+    logger.info("Dashboard %s (user_id=%s, role=%s, %d tab, %d dòng dữ liệu)",
+                url.rsplit("/", 1)[-1][:8], user_id, role, len(built), total_rows)
+    return url
 
+
+async def save_html(html: str) -> str:
+    """Ghi HTML (đã render an toàn) thành file tên ngẫu nhiên trong DASHBOARD_DIR, trả link. Dùng chung cho mọi
+    loại dashboard (trang có sẵn, chi phí Ads). Raise _ChartError nếu thư mục đầy hoặc không ghi được file."""
+    s = get_settings()
     directory = Path(s.dashboard_dir)
     name = secrets.token_hex(24)  # 192 bit ngẫu nhiên, không đoán được
     try:
@@ -361,11 +369,6 @@ async def _save(title: str, built: list[dict], user_id: Optional[str], role: Opt
     except OSError:
         logger.exception("Không ghi được file dashboard vào %s", directory)
         raise _ChartError("không lưu được dashboard (lỗi ghi file), hãy báo người quản trị")
-
-    logger.info(
-        "Dashboard %s... (user_id=%s, role=%s, %d tab, %d dòng dữ liệu)",
-        name[:8], user_id, role, len(built), total_rows,
-    )
     return f"{s.dashboard_base_url.rstrip('/')}/{name}.html"
 
 

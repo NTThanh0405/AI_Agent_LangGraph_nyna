@@ -131,6 +131,7 @@ Reviewer lỗi hoặc quá giờ thì không chặn câu trả lời.
 | coder | `nvl_report` | Kho NVL bằng các file `app/agent/queries/nvl_*.sql` (xem [Kho NVL](#kho-nvl)) |
 | coder | `get_period_events`, `get_business_targets`, `get_date_range`, `get_business_knowledge` | Tri thức: sự kiện trong kỳ, mục tiêu, đổi cụm thời gian, tài liệu nghiệp vụ |
 | coder | `list_tables`, `describe_table`, `get_sample_rows`, `run_select_query` | Tự viết `SELECT` khi tool trên không trả lời được; `list_tables` liệt kê cả `dwh` và `nvl` (lọc theo quyền) |
+| coder | `ads_performance` | Chi phí & hiệu quả quảng cáo Meta (báo cáo Adsplus theo ngày × chiến dịch, khối `ads`): chi tiêu, CPM/CPC/CTR, tin nhắn, tương tác, chấm theo ngưỡng, cảnh báo, lũy kế tháng so với ngân sách, Ads / Doanh thu (xem [Google Sheet](#google-sheet-khối-ads)) |
 | coder | `read_google_sheet` | Đọc trực tiếp một tab Google Sheet của khối API (hiện là `ads`, xem [Google Sheet](#google-sheet-khối-ads)); chỉ gắn khi `scopes.yaml` có khối Google Sheet |
 | coder | `list_business_apis`, `call_business_api` | Gọi endpoint HTTP của khối API (house, misa... khi có); chỉ gắn khi `scopes.yaml` có connector `type: http` |
 
@@ -288,6 +289,26 @@ ngân sách hàng ngày). Bot **đọc sheet ngay lúc được hỏi** bằng t
   4. `config/scopes.yaml`: đổi `auth: {type: none}` thành `auth: {type: service_account, key_file_env: GOOGLE_SA_KEY_FILE}`.
   5. `pip install -r requirements.txt` (cần `google-auth`) rồi restart `NynaAgent`.
 
+### Chi phí & hiệu quả quảng cáo (báo cáo Adsplus)
+
+Cùng file sheet có các tab báo cáo Meta Ads theo ngày × chiến dịch do Adsplus đổ về, mỗi page một tab (`ads_hn`
+FB Hà Nội, `ads_sg` FB Sài Gòn, `ads_ig` Instagram) và tab ngưỡng hợp lý của Marketing (`ads_nguong`). Chỉ cần
+**một** link/ID cho cả file (`ADS_SHEET_ID`); từng tab khai báo `gid` trong `config/scopes.yaml`.
+
+- Hỏi đáp: tool `ads_performance` ("hôm qua chạy ads hết bao nhiêu?", "chi phí ads tháng này so với ngân sách?").
+  Không nêu ngày = ngày trọn vẹn mới nhất (hôm nay đang chạy dở thì lấy hôm qua).
+- Dashboard: trang `chi_phi_ads` ("dashboard ads", "dashboard chi phí quảng cáo tháng 11", cả qua `/dashboard`):
+  trang Tổng quan tháng (lũy kế so với ngân sách/kế hoạch, dự báo, 6 tháng theo page, Ads / Doanh thu, nhóm nội
+  dung, cảnh báo) và trang Hằng ngày (chọn ngày, lọc page / loại ads / nhóm nội dung). Dựng bằng code, không tốn token.
+- Cấu hình `config/ads_report.yaml` (**tự nạp**, không cần restart): tên cột, loại ads (TT/Mess/IG) và kết quả
+  dùng để chấm, page → nền tảng, nhóm nội dung theo từ khoá, ngưỡng dự phòng, **ngân sách / KPI doanh thu từng
+  tháng** (`monthly_kpi`, thêm tháng mới mỗi tháng) và KPI theo nguồn doanh thu.
+- Đọc sheet: ngày ghi không năm (suy ra từ ngày gần nhất), ngày bắt đầu khi ô ngày đổi hoặc ô "Tổng chi tiêu theo
+  ngày" có số (ngày gõ trùng thì hiểu là ngày kế tiếp và báo lại), tiêu đề tiếng Anh được ưu tiên, tab không có cột
+  click thì click = chi tiêu ÷ CPC (đánh dấu ước tính).
+- Chi tiêu là số Adsplus báo, chưa gồm phí 15% + VAT 8%. Ads / Doanh thu dùng doanh thu toàn chuỗi từ `dwh`
+  (`queries/ads_revenue_by_month.sql`), chỉ ghép khi cùng kỳ; người không có quyền `dwh` vẫn xem được phần ads.
+
 ---
 
 ## Dashboard
@@ -305,6 +326,7 @@ Khai báo trong `app/agent/tools/dashboard_presets.py`. Mỗi trang = bộ lọc
 | `hanh_vi` — Hành vi khách hàng | Heatmap số đơn theo thứ × giờ và cửa hàng × giờ; số đơn trung bình mỗi giờ theo khung Sáng/Ngày/Đêm |
 | `hoi_vien` (bổ sung) — Khách hàng & thành viên | Khách thành viên mua hàng, khách mới, tỷ lệ quay lại, doanh thu và AOV thành viên, tần suất mua TB (so kỳ trước); khách mới và quay lại theo ngày; doanh thu theo hạng thành viên; top khách hàng thành viên; AOV thành viên và khách vãng lai theo cửa hàng |
 | `don_online` (bổ sung) — Đơn online & đối tác giao hàng | Số đơn, GMV, tỉ lệ hủy, thời gian xác nhận theo ngày và nền tảng; khuyến mãi quán chịu vs đối tác chịu; đơn theo giờ đặt; chỉ số theo cửa hàng |
+| `chi_phi_ads` (bổ sung) — Chi phí Ads | Google Sheet báo cáo Adsplus (khối `ads`), dựng riêng bằng `tools/ads_dashboard.py` + `ads_template.py`; xem [Chi phí & hiệu quả quảng cáo](#chi-phí--hiệu-quả-quảng-cáo-báo-cáo-adsplus). Chỉ người được xem khối `ads` |
 | `kho_nvl` (bổ sung) — Kho nguyên vật liệu | Schema `nvl`: giá trị tồn kho (ngày cuối kỳ), số ngày tồn kho, giá trị nhập mua, tiêu hao định mức, tỷ lệ hao hụt (hủy ÷ tiêu hao định mức), số NVL tồn âm; nhập mua và tiêu hao theo ngày; nhập mua theo nhà cung cấp; bảng theo kho; top NVL nhập mua (giá mua so với kỳ trước). Chỉ người được xem khối `nvl` |
 | `default` | Tự do: agent tự viết SQL và khai báo khối |
 
@@ -618,7 +640,7 @@ DASHBOARD_WEB_HOST=127.0.0.1
 DASHBOARD_WEB_PORT=8081
 
 # --- Google Sheet (khối ads, config/scopes.yaml) ---
-ADS_SHEET_ID=                        # ID sheet kế hoạch quảng cáo (phần giữa /d/ và /edit trên link)
+ADS_SHEET_ID=                        # ID file sheet quảng cáo (kế hoạch + báo cáo Adsplus; phần giữa /d/ và /edit)
 # GOOGLE_SA_KEY_FILE=C:\keys\nyna-sa.json   # chỉ khi chuyển sheet sang riêng tư (auth service_account)
 
 # --- Đường dẫn cấu hình (tuỳ chọn, mặc định trong config/) ---
@@ -635,6 +657,7 @@ CLOUDFLARED_IMAGE_TAG=latest         # nên ghim phiên bản đang chạy ổn
 |---|---|---|
 | `config/agents.yaml` | Model, `effort`, `max_steps`, timeout, `max_tokens` từng agent; `coder.fast_model` / `fast_effort` (đường rẻ khi có `ready_tool`); `max_handoffs` | Restart |
 | `config/scopes.yaml` | Khối dữ liệu, quyền mặc định theo role, connector API (Google Sheet `ads_sheet`; HTTP mẫu) | Restart |
+| `config/ads_report.yaml` | Báo cáo chi phí Ads: cột, loại ads, page, nhóm nội dung, ngưỡng dự phòng, ngân sách / KPI tháng | Tự nạp |
 | `config/reports.yaml` | Mẫu báo cáo sáng trong git (`managers: {}`) | — |
 | `config/reports.local.yaml` | Báo cáo sáng thật: ai nhận (Telegram ID), mục nào, mấy giờ (không commit) | Tự nạp trong 1 phút (tạo lần đầu: restart) |
 | `config/targets.yaml` | Mục tiêu kinh doanh theo tháng, dùng cho báo cáo sáng và chat (đang để `null`) | Tự nạp |
@@ -710,6 +733,7 @@ pytest
 | `test_guard.py` | SQL tấn công, schema mặc định, chỉ cho SELECT |
 | `test_permissions.py`, `test_scopes.py` | Quyền theo role và khối dữ liệu |
 | `test_sheet_tools.py`, `test_api_tools.py` | Tool đọc Google Sheet (lọc, cộng, cache, quyền, service account) và tool gọi API HTTP; không gọi mạng thật |
+| `test_ads.py` | Chi phí Ads: cấu hình, đọc tab Adsplus (ngày trùng, năm, 2 dòng tiêu đề, click ước tính), ngưỡng, chỉ số + cảnh báo so với số mẫu của Marketing, báo cáo chữ, dashboard `chi_phi_ads`, đường tắt |
 | `test_nvl_access.py` | Chặn `nvl_raw` (guard + quyền), quyền khối `nvl`, `list_tables`, tool `nvl_report`, coder nhận `nvl_context.md` |
 | `test_boss_manager_commands.py` | Lệnh quản trị, `/capquyen`, `/thuhoi`, `/quyen` |
 | `test_periods.py` | "Tuần này/tháng này" ở các ngày biên |
@@ -773,6 +797,7 @@ Chấm đúng/sai so với số liệu từ `queries/`, đúng đường đi tro
 - [x] Graph v2: supervisor (luật) + analyst + coder + dashboard (code, không LLM) + chat, cấu hình model từng agent
 - [x] Phân quyền role + khối dữ liệu (`coffee`, `nvl`), cấp quyền cho staff bằng lệnh; chặn cứng `nvl_raw`
 - [x] Khối `ads`: đọc trực tiếp Google Sheet kế hoạch quảng cáo (`read_google_sheet`)
+- [x] Chi phí Ads: tool `ads_performance` + dashboard `chi_phi_ads` từ các tab báo cáo Adsplus (đã đọc sheet thật)
 - [x] Kho NVL: tri thức `nvl_context.md` cho coder, tool `nvl_report` (7 file SQL), `list_tables` thấy schema `nvl`
 - [x] Báo cáo sáng cho boss và manager + `/reply`, đường tắt "báo cáo hôm nay"; so với mục tiêu từ `targets.yaml`
 - [x] Dashboard: template + 8 trang có sẵn (gồm trang Kho NVL) + chế độ tự khai báo, gửi link qua Cloudflare Tunnel; chạy 24/7 bằng Windows Service
@@ -783,6 +808,8 @@ Còn dở hoặc chưa nối:
 - [ ] Khối house/misa/base qua API HTTP: tool `call_business_api` đã có, còn chờ API thật để khai báo connector.
 - [ ] Tool Google Sheet (`read_google_sheet`) đã chạy với sheet thật ở chế độ công khai; chế độ service account mới
       kiểm bằng test giả (chưa thử với khoá thật).
+- [ ] Ads / Doanh thu: `ads_revenue_by_month.sql` mới kiểm qua `guard`; chưa chốt doanh thu gồm VAT hay thuần, có cộng
+      phí Adsplus không. `monthly_kpi` trong `ads_report.yaml` mới có tháng 12/2026.
 - [ ] 7 file `nvl_*.sql` mới kiểm qua `guard`, **chưa chạy trên DB thật**.
 - [ ] Tỉ lệ chi phí NVL / doanh thu (food cost %) chưa chốt công thức.
 - [ ] `targets.yaml` và các ngưỡng cờ của `thresholds.yaml` còn để trống (chủ doanh nghiệp điền mục tiêu tháng).

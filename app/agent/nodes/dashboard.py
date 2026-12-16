@@ -9,6 +9,8 @@
 #   - câu hỏi số liệu có kèm biểu đồ (needs_chart): kết quả để ở dashboard_notes; coder lấy số liệu và
 #     node chat đưa link vào câu trả lời.
 #   - yêu cầu không khớp trang nào ("custom"): KHÔNG tự thiết kế dashboard, chỉ báo các trang có sẵn.
+#   - trang "chi_phi_ads": dashboard chi phí Ads (Google Sheet khối ads) dựng riêng bằng tools/ads_dashboard.py,
+#     tháng của ngày cuối kỳ (bỏ trống = ngày có số liệu mới nhất); các trang khác trong cùng yêu cầu vẫn dựng như cũ.
 
 import logging
 from datetime import date
@@ -17,6 +19,8 @@ from typing import Optional
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 
+from app.agent.contracts import ADS_PAGE
+from app.agent.tools import ads_dashboard as A
 from app.agent.tools import dashboard_presets as P
 from app.agent.tools import dashboard_tools as T
 
@@ -29,7 +33,7 @@ DEFAULT_CHART_PAGES = ("tong_quan",)
 
 def pages_catalog() -> str:
     """'- Doanh thu\n- Cửa hàng\n...' (tiêu đề các trang có sẵn) để gợi ý khi yêu cầu không khớp trang nào."""
-    return "\n".join(f"- {P.PRESETS[n].get('title') or n}" for n in P.PAGE_NAMES)
+    return "\n".join([f"- {P.PRESETS[n].get('title') or n}" for n in P.PAGE_NAMES] + [f"- {A.PAGE_TITLE}"])
 
 
 MSG_NO_TEMPLATE = (
@@ -80,6 +84,19 @@ def answer_text(r: "T.PresetDashboard", *, default_period: bool, today: date, no
     return "\n".join(lines)
 
 
+def ads_answer_text(r: "T.PresetDashboard", *, default_period: bool) -> str:
+    """Câu trả lời cho dashboard chi phí Ads (hàm thuần)."""
+    if not r.ok:
+        return r.message
+    lines = []
+    if default_period:
+        lines.append("Bạn không nêu thời gian nên mình dùng số liệu ads mới nhất.")
+    lines.append(f"Đã tạo dashboard: {A.PAGE_TITLE} tháng {r.d_to:%m/%Y} (số liệu đến {_vn(r.d_to)}), "
+                 "gồm trang Tổng quan tháng và Hằng ngày (chọn ngày, lọc page / loại ads / nhóm nội dung).")
+    lines.append(f"Link xem (hết hạn sau {r.ttl_hours} giờ): {r.url}")
+    return "\n".join(lines)
+
+
 async def dashboard_node(state: dict, config: RunnableConfig) -> dict:
     brief = state.get("brief") or {}
     cfg = config.get("configurable") or {}
@@ -91,10 +108,21 @@ async def dashboard_node(state: dict, config: RunnableConfig) -> dict:
         text = MSG_NO_TEMPLATE.format(catalog=pages_catalog())
     else:
         start, end = _brief_dates(brief)
-        r = await T.build_preset_dashboard(pages, start, end, user_id=user_id, role=role)
-        if not r.ok:
-            logger.info("Dashboard không dựng được (user_id=%s, pages=%s): %s", user_id, pages, r.message)
-        text = answer_text(r, default_period=start is None, today=T.VN_TODAY(), note=note)
+        texts = []
+        if ADS_PAGE in pages:
+            ra = await A.build_ads_dashboard(end, user_id=user_id, role=role)
+            if not ra.ok:
+                logger.info("Dashboard chi phí Ads không dựng được (user_id=%s): %s", user_id, ra.message)
+            texts.append(ads_answer_text(ra, default_period=end is None))
+            pages = [p for p in pages if p != ADS_PAGE]
+        if pages or not texts:
+            r = await T.build_preset_dashboard(pages, start, end, user_id=user_id, role=role)
+            if not r.ok:
+                logger.info("Dashboard không dựng được (user_id=%s, pages=%s): %s", user_id, pages, r.message)
+            texts.append(answer_text(r, default_period=start is None, today=T.VN_TODAY()))
+        if note:
+            texts.append(note)
+        text = "\n\n".join(texts)
 
     update = {"dashboard_done": True, "dashboard_notes": text}
     if brief.get("intent") == "dashboard":  # yêu cầu chỉ là dashboard: đây là câu trả lời cuối
