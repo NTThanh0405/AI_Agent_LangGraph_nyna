@@ -4,6 +4,7 @@
 #   chào hỏi / cảm ơn              -> đi thẳng tới câu trả lời, bỏ qua bước phân tích
 #   "dashboard [tổng quan|doanh thu] [tuần/tháng này|trước]" (cả lệnh /dashboard không kèm gì)
 #                                   -> dựng trang tong_quan bằng code, bỏ qua cả Analyst (không tốn token)
+#   "dashboard ads / chi phí ads / quảng cáo [tuần/tháng này|trước]" -> dashboard chi phí Ads (chi_phi_ads)
 # builder.py được import TRONG hàm để agent không import reports ở cấp module (tránh vòng import).
 
 import logging
@@ -11,7 +12,7 @@ import re
 import unicodedata
 from typing import Optional
 
-from app.agent.contracts import AnalysisBrief
+from app.agent.contracts import ADS_PAGE, AnalysisBrief
 from app.agent.periods import PeriodError, resolve_period
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,8 @@ _SMALLTALK_RE = re.compile(
 
 # Câu chỉ xin dashboard tổng quan: "dashboard", "tạo dashboard tổng quan tuần trước", "cho tôi xem dashboard tháng này"
 _DASHBOARD_RE = re.compile(
-    r"^(tao |xem |gui |lam |mo )?(cho (minh|toi|em) )?(xem |gui )?dashboard( tong quan| doanh thu)?"
+    r"^(tao |xem |gui |lam |mo )?(cho (minh|toi|em) )?(xem |gui )?dashboard"
+    r"( tong quan| doanh thu| (?P<ads>(?:chi phi )?(?:ads|quang cao)(?: meta| facebook)?))?"
     r"(?: (?P<period>(?:tuan|thang) (?:nay|truoc)))?( di| nhe)?$"
 )
 _PERIOD_TEXT = {"tuan nay": "tuần này", "tuan truoc": "tuần trước", "thang nay": "tháng này", "thang truoc": "tháng trước"}
@@ -60,8 +62,8 @@ def match_rule(text: str) -> Optional[str]:
 
 
 def dashboard_brief(text: str) -> dict:
-    """Bản tóm tắt cho đường tắt dashboard (thay cho Analyst): trang tổng quan + kỳ trong câu
-    (không nói kỳ = tuần trọn vẹn gần nhất, do node dashboard tự chọn)."""
+    """Bản tóm tắt cho đường tắt dashboard (thay cho Analyst): trang tổng quan (hoặc chi phí Ads) + kỳ trong câu
+    (không nói kỳ = tuần trọn vẹn gần nhất / ngày ads mới nhất, do node dashboard tự chọn)."""
     q = (text or "").strip()[:2000] or "dashboard"
     m = _DASHBOARD_RE.match(_normalize(text or ""))
     start = end = None
@@ -71,8 +73,9 @@ def dashboard_brief(text: str) -> dict:
             start, end = p.start, p.end
         except PeriodError:
             pass
+    pages = [ADS_PAGE] if m and m.group("ads") else DASHBOARD_SHORTCUT_PAGES
     brief = AnalysisBrief(question=q, intent="dashboard", needs_dashboard=True,
-                          dashboard_pages=DASHBOARD_SHORTCUT_PAGES, period_start=start, period_end=end)
+                          dashboard_pages=pages, period_start=start, period_end=end)
     return brief.model_dump(mode="json")
 
 

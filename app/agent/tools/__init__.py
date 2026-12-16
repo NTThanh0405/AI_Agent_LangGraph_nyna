@@ -1,3 +1,4 @@
+from app.agent.tools.ads_tools import ads_performance
 from app.agent.tools.analysis_tools import analyze_trend, compare_periods, explain_change
 from app.agent.tools.api_tools import (
     HTTP_API_TOOLS, SHEET_API_TOOLS, call_business_api, list_business_apis, read_google_sheet,
@@ -15,7 +16,8 @@ from app.agent.tools.sql_tools import run_select_query
 ANALYSIS_TOOLS = [business_snapshot, compare_periods, analyze_trend, explain_change, nvl_report]
 CONTEXT_TOOLS = [get_date_range, get_period_events, get_business_targets, get_business_knowledge]
 # Khối source=api (config/scopes.yaml): endpoint HTTP và Google Sheet. graph.py chỉ gắn tool của loại khối đang có.
-API_TOOLS = [list_business_apis, call_business_api, read_google_sheet]
+# ads_performance: chi phí & hiệu quả Meta Ads từ các tab báo cáo Adsplus (config/ads_report.yaml).
+API_TOOLS = [list_business_apis, call_business_api, read_google_sheet, ads_performance]
 
 # Dashboard KHÔNG còn là tool của LLM: node `dashboard` (app/agent/nodes/dashboard.py) dựng bằng code từ trang
 # có sẵn (dashboard_tools.build_preset_dashboard). Tool create_dashboard vẫn nằm trong dashboard_tools.py nhưng

@@ -59,6 +59,7 @@ class SheetTab:
     name: str
     gid: int                       # số sau "gid=" trên link của tab
     description: str
+    sheet_id_env: str = ""         # tab nằm ở file sheet KHÁC connector: TÊN biến .env chứa ID file đó (trống = dùng của connector)
 
 
 @dataclass(frozen=True)
@@ -147,7 +148,10 @@ def _parse_sheet_connector(name: str, raw: dict) -> SheetConnector:
         gid = tab.get("gid")
         if isinstance(gid, bool) or not isinstance(gid, int) or gid < 0:
             raise ScopeConfigError(f"{tw}.gid phải là số (số sau 'gid=' trên link của tab)")
-        tabs[tab_name] = SheetTab(tab_name, gid, _req_str(tab, "description", tw))
+        tab_env = str(tab.get("sheet_id_env") or "").strip()
+        if tab_env and not _SHEET_ID_ENV_RE.match(tab_env):
+            raise ScopeConfigError(f"{tw}.sheet_id_env là TÊN biến môi trường (vd ADS_REPORT_SHEET_ID), không phải ID sheet")
+        tabs[tab_name] = SheetTab(tab_name, gid, _req_str(tab, "description", tw), tab_env)
     if not tabs:
         raise ScopeConfigError(f"{where}: chưa khai báo tab nào")
     timeout = int(raw.get("timeout_seconds", 20))

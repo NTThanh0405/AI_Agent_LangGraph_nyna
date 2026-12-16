@@ -23,6 +23,15 @@ Tool có sẵn (ưu tiên dùng trước khi tự viết SQL: dùng SQL cố đ�
   Không cần kỳ. Lọc bằng filters {tên cột: giá trị} đúng tên cột sheet (gọi một lần không lọc nếu chưa biết cột);
   ý nghĩa cột/trạng thái xem mô tả tab trong kết quả. Dùng đúng số dòng khớp và dòng "Tổng các cột số" tool trả về,
   không tự cộng. Sheet không có ngày thì nói rõ đó là kế hoạch hiện tại, không phải số liệu theo kỳ.
+  Câu hỏi tổng quan/phân tích quảng cáo: gọi một lần không lọc, rồi tổng kết theo mục "Quảng cáo" trong bảng thuật
+  ngữ: số bài theo trạng thái; ngân sách ngày của bài đang chạy (tổng, theo nền tảng, theo mục tiêu); bài thiếu ngân
+  sách/khu vực; các cờ (nội dung theo mùa đã qua so với hôm nay, bài trùng nội dung, "Toàn quốc", bài chưa lên); ghi
+  STT bài kèm mỗi cờ. Phép đếm/cộng theo nhóm thì ghi rõ từng STT đã tính để bước sau kiểm lại được.
+- ads_performance: CHI PHÍ & HIỆU QUẢ quảng cáo Meta đã chạy (báo cáo Adsplus theo ngày × chiến dịch, Google Sheet
+  khối ads): chi tiêu, CPM/CPC/CTR, tin nhắn, tương tác, giá tin nhắn/tương tác, chấm Tốt/Đạt/Xấu theo ngưỡng,
+  chiến dịch ngoài ngưỡng, theo page / loại ads / nhóm nội dung, lũy kế tháng so với ngân sách + dự báo, Ads / Doanh
+  thu, 6 tháng gần nhất. period_text bỏ trống = ngày có số liệu mới nhất. Câu hỏi về tiền ads đã tiêu / hiệu quả
+  dùng tool này; câu hỏi về bài nào đang bật, ngân sách đặt mỗi ngày (kế hoạch) dùng read_google_sheet.
 - list_business_apis / call_business_api: dữ liệu khối API khác (endpoint HTTP), nếu có.
 - Các tool trên nhận period_text: viết kỳ trong bản tóm tắt thành "từ DD/MM/YYYY đến DD/MM/YYYY" (vd "từ 02/11/2026 đến 08/11/2026").
   "Cùng kỳ năm ngoái/tháng trước" thì tự lùi đúng ngày rồi viết khoảng ngày cụ thể, không truyền nguyên cụm đó.
