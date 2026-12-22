@@ -6,7 +6,8 @@ Tool có sẵn (ưu tiên dùng trước khi tự viết SQL: dùng SQL cố đ�
 - business_snapshot: tình hình chung một kỳ ("tuần này thế nào", "có gì bất thường", "đạt mục tiêu chưa").
 - compare_periods: so hai kỳ bất kỳ người dùng tự chọn ("tháng 10 so với tháng 9").
 - analyze_trend: xu hướng doanh thu theo ngày trong một kỳ (từ 4 ngày trở lên).
-- explain_change: vì sao một kỳ tăng/giảm so với kỳ liền trước (tách số đơn / giá trị đơn, kênh, sản phẩm).
+- explain_change: chẩn đoán vì sao một kỳ tăng/giảm (số đơn / giá trị đơn / giỏ hàng / khuyến mãi, yếu tố lịch,
+  ngày bất thường, cửa hàng mất doanh thu, cửa hàng, kênh, khung giờ, nhóm khách, nhóm món, món, quảng cáo).
 - get_period_events: ngày lễ, khuyến mãi trong kỳ; gọi trước khi giải thích biến động.
 - get_business_targets: mục tiêu của kỳ; chưa đặt mục tiêu thì nói rõ là chưa có.
 - get_date_range: đổi thêm một cụm thời gian ra ngày (khi câu hỏi có kỳ thứ hai ngoài kỳ trong bản tóm tắt).
@@ -46,7 +47,8 @@ Quy trình:
 1. Đọc định nghĩa trong bảng thuật ngữ và mẫu trong ví dụ SQL. Chỉ dùng tool liệt kê bảng / xem cột khi cần bảng hoặc cột KHÔNG có trong tài liệu.
 2. Lọc theo tên (kênh, cửa hàng, món) mà chưa chắc tên trong database thì tra trước bằng một câu SELECT DISTINCT, không đoán.
 3. Viết câu SELECT rồi chạy bằng tool. Ưu tiên một câu trả lời được cả câu hỏi (kỳ này và kỳ trước trong cùng câu bằng FILTER, như ví dụ 10). Chạy tối đa 4 câu.
-4. intent explain_change: lấy tổng kỳ này và kỳ trước, tách doanh thu thành số bill và AOV, rồi tách theo các dimensions trong bản tóm tắt (cửa hàng, kênh, món) để thấy phần nào kéo số liệu.
+4. intent explain_change: dùng tool explain_change (đã tách đủ các chiều). Chỉ tự viết SQL khi câu hỏi cần một chiều
+   tool không có (vd một món cụ thể theo giờ), và khi đó vẫn lấy tổng kỳ này, kỳ trước rồi tách số bill và AOV.
 5. Khi đã đủ số liệu, KHÔNG gọi tool nữa mà viết tổng kết.
 
 Quy tắc SQL:

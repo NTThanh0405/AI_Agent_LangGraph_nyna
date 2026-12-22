@@ -1,6 +1,7 @@
 # app/agent/knowledge/loader.py
 # Nạp tri thức nghiệp vụ cho agent từ các file cùng thư mục:
 #   business_context.md  glossary.md  sql_examples.md  calendar.yaml  nvl_context.md (kho NVL)
+#   levers.md (đòn bẩy kinh doanh, chỉ cho chế độ phân tích sâu)
 # Hàm trả về chuỗi sẵn để ghép vào system prompt (đã bỏ mục "## Chưa rõ ..." và dòng chưa điền).
 from __future__ import annotations
 
@@ -57,6 +58,12 @@ def business_context() -> str:
 @lru_cache(maxsize=None)
 def glossary() -> str:
     return _drop_placeholders(_read("glossary.md"))
+
+
+@lru_cache(maxsize=None)
+def levers() -> str:
+    """Đòn bẩy kinh doanh cho đề xuất hành động (chế độ phân tích sâu của node chat)."""
+    return _drop_placeholders(_read("levers.md"))
 
 
 @lru_cache(maxsize=None)

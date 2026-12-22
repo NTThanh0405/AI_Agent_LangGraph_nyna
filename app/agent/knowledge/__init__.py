@@ -5,6 +5,7 @@ from app.agent.knowledge.loader import (
     business_context,
     events_text,
     glossary,
+    levers,
     load_events,
     nvl_context,
     parse_events,
@@ -13,6 +14,6 @@ from app.agent.knowledge.loader import (
 )
 
 __all__ = [
-    "Event", "business_context", "events_text", "glossary",
+    "Event", "business_context", "events_text", "glossary", "levers",
     "load_events", "nvl_context", "parse_events", "sql_examples", "sql_rules",
 ]

@@ -3,9 +3,10 @@
 # báo cáo sáng, không để LLM tự viết SQL):
 #   compare_periods : so KPI của hai kỳ bất kỳ
 #   analyze_trend   : xu hướng doanh thu theo ngày trong một kỳ
-#   explain_change  : vì sao một kỳ tăng/giảm so với kỳ trước (phân rã theo số đơn/giá trị đơn, kênh, sản phẩm, sự kiện)
+#   explain_change  : chẩn đoán vì sao một kỳ tăng/giảm (phép tính trong diagnosis.py, SQL queries/diag_*.sql)
 # Tool chỉ đưa DỮ KIỆN. Nguyên nhân chỉ là giả thuyết nếu dữ liệu chưa chứng minh (quy tắc trong business_context.md).
 
+import asyncio
 import logging
 from datetime import date, timedelta
 from typing import Optional
@@ -19,6 +20,7 @@ from app.agent.permissions import PermissionDenied
 from app.agent.tools._queries import (
     KPI_METRICS,
     METRIC_LABELS,
+    PARAM_NAMES,
     Kpis,
     QueryFailed,
     collect_kpis,
@@ -27,20 +29,17 @@ from app.agent.tools._queries import (
     partial_note,
     pct_change,
     run_query_file,
+    run_template_file,
     vn_num,
 )
+from app.agent.tools.diagnosis import PeriodData, build_diagnosis
 from app.agent.tools.sql_tools import _caller
 
 logger = logging.getLogger(__name__)
 
 TREND_BAND_PCT = 5.0   # nửa sau so với nửa đầu lệch quá ±5% mới gọi là tăng/giảm, còn lại là đi ngang
 MIN_TREND_DAYS = 4
-TOP_CONTRIBUTORS = 5
 _CUMULATIVE = ("revenue", "orders")  # chỉ số tổng, cần chia theo ngày khi hai kỳ dài khác nhau
-
-
-def _signed_money(n: float) -> str:
-    return f"{'+' if n >= 0 else '-'}{vn_num(abs(n))} ₫"
 
 
 # ============================================================================= so sánh hai kỳ
@@ -175,120 +174,154 @@ async def analyze_trend(period_text: str, config: RunnableConfig) -> str:
 
 
 # ============================================================================= giải thích biến động
+# Phép tính nằm trong diagnosis.py (hàm thuần). Ở đây chỉ chọn kỳ so sánh, chạy các file queries/diag_*.sql
+# cho hai kỳ (song song, tối đa DIAG_CONCURRENCY kết nối) và ghép số liệu quảng cáo nếu người hỏi có khối ads.
 
-def breakdown(cur_rows: list[dict], prev_rows: list[dict], key: str, value: str = "revenue") -> list[dict]:
-    """Gộp hai kỳ theo `key`, tính chênh lệch; sắp theo |chênh lệch| giảm dần.
-    Mỗi phần tử: name, cur, prev (None nếu không xuất hiện ở kỳ đó), delta (coi phần vắng là 0)."""
-    cur = {str(r.get(key) or "(không rõ)"): float(r.get(value) or 0) for r in cur_rows}
-    prev = {str(r.get(key) or "(không rõ)"): float(r.get(value) or 0) for r in prev_rows}
-    out = []
-    for name in cur.keys() | prev.keys():
-        c, p = cur.get(name), prev.get(name)
-        out.append({"name": name, "cur": c, "prev": p, "delta": (c or 0.0) - (p or 0.0)})
-    out.sort(key=lambda x: (-abs(x["delta"]), x["name"]))
+DIAG_CONCURRENCY = 3    # pool dữ liệu mặc định 5 kết nối (DB_POOL_MAX): chừa chỗ cho người khác
+DIAG_FILES = {            # thuộc tính PeriodData -> (file, số dòng tối đa)
+    "store_channel": ("diag_store_channel.sql", 3000),
+    "store_day": ("diag_store_day.sql", 5000),
+    "daypart": ("diag_daypart.sql", 20),
+    "item_type": ("diag_item_type.sql", 200),
+    "products": ("diag_products.sql", 300),
+    "basket": ("diag_basket.sql", 1),
+    "segments": ("diag_customer_segment.sql", 10),
+}
+
+
+def choose_comparison(p: Period) -> tuple[str, Period, list[tuple[str, Period]]]:
+    """(tên, kỳ so sánh chính, các kỳ phụ chỉ so KPI). Một ngày: so với CÙNG THỨ tuần trước (quán cà phê bán
+    theo thứ), ngày hôm trước làm kỳ phụ. Kỳ khác: kỳ liền trước. Luôn thêm cùng kỳ năm trước làm kỳ phụ."""
+    comps = comparison_periods(p)
+    if p.kind == "day" and len(comps) > 1:
+        (name, prev), extras = comps[1], [comps[0]]
+    else:
+        (name, prev), extras = comps[0], []
+    yoy = _same_period_last_year(p)
+    if yoy is not None:
+        extras.append(("cùng kỳ năm trước", yoy))
+    return name, prev, extras
+
+
+def _same_period_last_year(p: Period) -> Optional[Period]:
+    def back(d: date) -> date:
+        try:
+            return d.replace(year=d.year - 1)
+        except ValueError:          # 29/02
+            return d.replace(year=d.year - 1, day=28)
+    start, end = back(p.start), back(p.end)
+    return Period(start, end, "range", f"từ {start:%d/%m/%Y} đến {end:%d/%m/%Y}")
+
+
+async def _period_data(p: Period, sem, *, role, user_id) -> PeriodData:
+    async def one(attr: str, file: str, max_rows: int):
+        async with sem:
+            try:
+                params = {"start": p.start, "end": p.end, "end_exclusive": p.end_exclusive}
+                rows, truncated = await run_template_file(file, params, PARAM_NAMES, role=role, user_id=user_id,
+                                                          max_rows=max_rows)
+                return attr, rows, truncated, None
+            except PermissionDenied as e:
+                return attr, None, False, f"không có quyền cho {file} ({e})"
+            except QueryFailed as e:
+                return attr, None, False, str(e)
+
+    async with sem:
+        kpis = await collect_kpis(p, role=role, user_id=user_id)   # PermissionDenied ném ra ngoài
+    data = PeriodData(p, kpis)
+    for attr, rows, truncated, err in await asyncio.gather(*(one(a, f, n) for a, (f, n) in DIAG_FILES.items())):
+        if err:
+            data.errors.append(err)
+            continue
+        if attr == "basket":
+            data.basket = rows[0] if rows else None
+        else:
+            setattr(data, attr, rows)
+        if attr == "store_day":
+            data.store_day_truncated = truncated
+    return data
+
+
+def extra_comparison_line(name: str, other: Kpis, cur: Kpis) -> Optional[str]:
+    r, ro = cur.get("revenue"), other.get("revenue")
+    if not ro:                      # không có dữ liệu kỳ đó (vd DWH chưa có năm trước) -> bỏ
+        return None
+    o, oo = cur.get("orders"), other.get("orders")
+    line = f"So với {name} ({other.period.label}): doanh thu {fmt_metric('revenue', ro)} ({fmt_delta(pct_change(r, ro))})"
+    if oo:
+        line += f", số đơn {fmt_metric('orders', oo)} ({fmt_delta(pct_change(o, oo))})"
+    return line
+
+
+def ads_change_lines(rows: list, cur_p: Period, prev_p: Period, last_day: Optional[date]) -> list[str]:
+    """Chi tiêu + tin nhắn quảng cáo Meta hai kỳ (hàm thuần; rows = AdRow)."""
+    def total(p: Period):
+        sel = [r for r in rows if p.start <= r.ngay <= p.end]
+        return sum(r.spend for r in sel), sum(r.messages for r in sel), len(sel)
+    (cs, cm, cn), (ps, pm, pn) = total(cur_p), total(prev_p)
+    if not cn and not pn:
+        return []
+    line = (f"Quảng cáo Meta (Adsplus, chưa gồm phí 15% + VAT 8%): chi tiêu {vn_num(ps)} ₫ → {vn_num(cs)} ₫ "
+            f"({fmt_delta(pct_change(cs, ps))}), tin nhắn {vn_num(pm)} → {vn_num(cm)}")
+    out = [line]
+    if last_day and last_day < cur_p.end:
+        out.append(f"  - Số liệu ads mới có tới {last_day:%d/%m/%Y}, kỳ này chưa đủ ngày ads.")
+    out.append("  - Chỉ là diễn biến cùng lúc, chưa chứng minh quảng cáo gây ra thay đổi doanh thu.")
     return out
 
 
-def decompose_revenue(cur: Kpis, prev: Kpis) -> Optional[str]:
-    """Doanh thu = số đơn × giá trị đơn TB. Chênh lệch = (Δđơn × AOV kỳ trước) + (đơn kỳ này × ΔAOV): chính xác, không dư."""
-    r1, r0 = cur.get("revenue"), prev.get("revenue")
-    o1, o0 = cur.get("orders"), prev.get("orders")
-    if None in (r1, r0, o1, o0) or not o0 or not o1:
-        return None
-    a1, a0 = r1 / o1, r0 / o0
-    d_orders, d_aov = (o1 - o0) * a0, o1 * (a1 - a0)
-    return (f"• Doanh thu {_signed_money(r1 - r0)}: do số đơn {_signed_money(d_orders)} "
-            f"({vn_num(o0)} → {vn_num(o1)} đơn) và do giá trị đơn TB {_signed_money(d_aov)} "
-            f"({vn_num(a0)} → {vn_num(a1)} ₫)")
-
-
-def _contrib_lines(items: list[dict], total_delta: Optional[float], absent_text: str, top: int) -> list[str]:
-    lines = []
-    for it in items[:top]:
-        c = f"{vn_num(it['cur'])} ₫" if it["cur"] is not None else absent_text
-        p = f"{vn_num(it['prev'])} ₫" if it["prev"] is not None else absent_text
-        share = ""
-        if total_delta:
-            share = f" (≈ {vn_num(it['delta'] / total_delta * 100, 0)}% tổng chênh lệch)"
-        lines.append(f"  - {it['name']}: {p} → {c} | {_signed_money(it['delta'])}{share}")
-    return lines
-
-
-def build_explanation(
-    cur: Kpis, prev: Kpis, prev_name: str,
-    channels: Optional[list[dict]], products: Optional[list[dict]],
-    events: Optional[str], errors: list[str],
-) -> str:
-    p = cur.period
-    lines = [f"Phân tích biến động: {p.label} so với {prev_name} ({prev.period.label})"]
-    if (n := partial_note(p)):
-        lines.append(n + " Chưa nên kết luận giảm/tăng khi kỳ chưa đủ ngày.")
-    lines.append("Chỉ số chính:")
-    for metric in KPI_METRICS:
-        v, pv = cur.get(metric), prev.get(metric)
-        lines.append(f"• {METRIC_LABELS[metric]}: {fmt_metric(metric, v)} (kỳ trước {fmt_metric(metric, pv)}, "
-                     f"{fmt_delta(pct_change(v, pv))})")
-    if (d := decompose_revenue(cur, prev)):
-        lines.append("Doanh thu thay đổi vì:")
-        lines.append(d)
-
-    total_delta = None
-    if cur.get("revenue") is not None and prev.get("revenue") is not None:
-        total_delta = cur.get("revenue") - prev.get("revenue")
-
-    if channels:
-        lines.append(f"Theo kênh bán (đóng góp lớn nhất vào chênh lệch, tối đa {TOP_CONTRIBUTORS}):")
-        lines += _contrib_lines(channels, total_delta, "không có doanh thu", TOP_CONTRIBUTORS)
-    if products:
-        lines.append(f"Theo sản phẩm (chỉ xét top 20 doanh thu của mỗi kỳ; 'ngoài top 20' = không biết số cụ thể, "
-                     f"chênh lệch chỉ là ước lượng; tối đa {TOP_CONTRIBUTORS}):")
-        lines += _contrib_lines(products, None, "ngoài top 20", TOP_CONTRIBUTORS)
-    lines.append(events or "Lịch sự kiện: không có ngày lễ/khuyến mãi nào được ghi cho kỳ này và kỳ so sánh "
-                           "(lịch có thể chưa đầy đủ).")
-    if errors:
-        lines.append("Lỗi một phần: " + "; ".join(dict.fromkeys(errors)) + ". Phần tương ứng bị thiếu.")
-    lines.append("Khi trả lời: chỉ nêu nguyên nhân có bằng chứng ở trên (kênh/sản phẩm/số đơn/giá trị đơn/sự kiện); "
-                 "phần còn lại nói rõ là giả thuyết.")
-    return "\n".join(lines)
+async def _ads_lines(cur_p: Period, prev_p: Period, *, role, user_id) -> list[str]:
+    from app.agent.tools.ads_config import AdsConfigError
+    from app.agent.tools.ads_data import AdsDataError
+    from app.agent.tools.ads_tools import AdsAccessDenied, load_ads_context
+    try:
+        ctx = await load_ads_context(user_id=user_id, role=role, with_revenue=False)
+    except (AdsAccessDenied, AdsConfigError):      # không có khối ads / chưa cấu hình -> không nhắc tới
+        return []
+    except AdsDataError as e:
+        return [f"Quảng cáo Meta: chưa đọc được số liệu ({e})."]
+    except Exception as e:  # mạng, sheet... không được làm hỏng phần chẩn đoán doanh thu
+        logger.warning("explain_change: lỗi đọc ads: %s", e)
+        return []
+    return ads_change_lines(ctx.data.rows, cur_p, prev_p, ctx.data.last_day)
 
 
 @tool
 async def explain_change(period_text: str, config: RunnableConfig) -> str:
-    """Tìm lý do doanh số của một kỳ tăng hoặc giảm so với kỳ liền trước cùng độ dài.
+    """Chẩn đoán vì sao doanh thu của một kỳ tăng hoặc giảm (như một data analyst), bằng SQL viết sẵn.
 
-    Trả về: chỉ số chính + mức thay đổi; doanh thu đổi do SỐ ĐƠN hay do GIÁ TRỊ ĐƠN; kênh bán và sản phẩm đóng
-    góp nhiều nhất vào chênh lệch; ngày lễ/khuyến mãi trong kỳ. Dùng cho "vì sao tăng/giảm", "do đâu".
+    So với kỳ liền trước (một ngày thì so với cùng thứ tuần trước) và cùng kỳ năm trước. Trả về: chỉ số chính;
+    doanh thu đổi do số đơn hay giá trị đơn (số món mỗi đơn, giá mỗi món, khuyến mãi); phần chênh lệch chỉ do lịch
+    (số ngày cuối tuần khác nhau); ngày bất thường; cửa hàng mất doanh thu trong ngày / mới mở / ngừng; đóng góp
+    theo cửa hàng, kênh (có đào sâu cửa hàng → kênh, kênh → cửa hàng), khung giờ, nhóm khách, nhóm món, món;
+    chi tiêu quảng cáo nếu có quyền; ngày lễ/khuyến mãi. Dùng cho "vì sao tăng/giảm", "do đâu", "phân tích".
     period_text giữ nguyên cụm người dùng nói; không tự tính ngày.
     """
     user_id, role = _caller(config)
     try:
         p = resolve_period(period_text)
-        prev_name, prev_p = comparison_periods(p)[0]
+        prev_name, prev_p, extras = choose_comparison(p)
     except PeriodError as e:
         return f"Không xác định được khoảng thời gian: {e}"
 
-    errors: list[str] = []
-
-    async def rows_of(file: str, period: Period) -> Optional[list[dict]]:
-        try:
-            return await run_query_file(file, period, role=role, user_id=user_id)
-        except QueryFailed as e:
-            errors.append(str(e))
-            return None
-
+    sem = asyncio.Semaphore(DIAG_CONCURRENCY)
     try:
-        cur = await collect_kpis(p, role=role, user_id=user_id)
-        prev = await collect_kpis(prev_p, role=role, user_id=user_id)
-        ch_cur, ch_prev = await rows_of("revenue_by_channel.sql", p), await rows_of("revenue_by_channel.sql", prev_p)
-        pr_cur, pr_prev = await rows_of("top_products.sql", p), await rows_of("top_products.sql", prev_p)
+        cur, prev = await asyncio.gather(_period_data(p, sem, role=role, user_id=user_id),
+                                         _period_data(prev_p, sem, role=role, user_id=user_id))
+        extra_kpis = [(name, await collect_kpis(ep, role=role, user_id=user_id)) for name, ep in extras]
     except PermissionDenied as e:
         return f"Không có quyền xem số liệu này: {e}"
 
-    if not any(v is not None for v in cur.values.values()):
-        return f"Không lấy được số liệu cho {p.label}: " + ("; ".join(cur.errors + errors) or "không có dữ liệu") + "."
+    if not any(v is not None for v in cur.kpis.values.values()):
+        return f"Không lấy được số liệu cho {p.label}: " + (
+            "; ".join(cur.kpis.errors + cur.errors) or "không có dữ liệu") + "."
 
-    channels = breakdown(ch_cur, ch_prev, "channel") if ch_cur is not None and ch_prev is not None else None
-    products = breakdown(pr_cur, pr_prev, "product") if pr_cur is not None and pr_prev is not None else None
-    events = knowledge.events_text(p.start, p.end)
-    return build_explanation(cur, prev, prev_name, channels, products, events,
-                             errors + cur.errors + prev.errors)
+    ads = await _ads_lines(p, prev_p, role=role, user_id=user_id)
+    last_full = today_local() - timedelta(days=1) if p.partial else None
+    text = build_diagnosis(cur, prev, prev_name, events=knowledge.events_text(p.start, p.end),
+                           ads_lines=ads, last_full_day=last_full)
+    extra = [x for name, k in extra_kpis if (x := extra_comparison_line(name, k, cur.kpis))]
+    if extra:
+        head, _, rest = text.partition("\nChỉ số chính:")
+        text = head + "\n" + "\n".join(extra) + "\nChỉ số chính:" + rest
+    return text

@@ -92,34 +92,6 @@ def test_compare_periods_different_lengths_notes_and_per_day():
     assert "≈ 0%" in text                      # 7000/7 = 1000/1 -> không đổi theo ngày
 
 
-def test_decompose_revenue_is_exact():
-    cur = kpis("hôm qua", revenue=1200.0, orders=40.0)   # aov 30
-    prev = kpis("hôm kia", revenue=1000.0, orders=20.0)  # aov 50
-    line = at.decompose_revenue(cur, prev)
-    # Δđơn = 20 × 50 = +1000; ΔAOV = 40 × (30-50) = -800; tổng = +200
-    assert "+200 ₫" in line and "+1.000 ₫" in line and "-800 ₫" in line
-    assert at.decompose_revenue(cur, kpis("hôm kia", revenue=0.0, orders=0.0)) is None
-
-
-def test_breakdown_sorts_by_abs_delta_and_marks_absent():
-    cur = [{"channel": "A", "revenue": 100}, {"channel": "B", "revenue": 50}]
-    prev = [{"channel": "A", "revenue": 90}, {"channel": "C", "revenue": 200}]
-    items = at.breakdown(cur, prev, "channel")
-    assert [i["name"] for i in items] == ["C", "B", "A"]
-    assert items[0]["cur"] is None and items[0]["delta"] == -200
-    assert items[1]["prev"] is None and items[1]["delta"] == 50
-
-
-def test_explanation_contains_facts_and_hypothesis_reminder():
-    cur = kpis("hôm qua", revenue=800.0, orders=20.0, aov=40.0, customers=10.0, new_customers=2.0, returning_customers=8.0)
-    prev = kpis("hôm kia", revenue=1000.0, orders=25.0, aov=40.0, customers=12.0, new_customers=3.0, returning_customers=9.0)
-    ch = at.breakdown([{"channel": "Web", "revenue": 300}], [{"channel": "Web", "revenue": 500}], "channel")
-    text = at.build_explanation(cur, prev, "hôm kia", ch, None, None, [])
-    assert "Web" in text and "-200 ₫" in text
-    assert "giả thuyết" in text
-    assert "không có ngày lễ" in text         # không có sự kiện thì nói rõ, không bịa
-
-
 def test_trend_up_down_flat_and_short():
     p = resolve_period("từ 1/11 đến 8/11", TODAY)
     up = [{"day": date(2026, 11, d), "revenue": 100 * d, "orders": 1} for d in range(1, 9)]

@@ -152,6 +152,28 @@ cases:
       contains_any: ["mục tiêu"]
       judge: "Nêu % đạt mục tiêu nếu có số mục tiêu; nếu chưa có mục tiêu trong dữ liệu thì nói rõ là chưa có, KHÔNG tự đặt ra con số mục tiêu."
 
+  # ------------------------------------------------------------ phân tích sâu (explain_change, model deep)
+  - id: why_change_last_week
+    tags: [data, deep]
+    question: "Vì sao tuần trước doanh thu thay đổi so với tuần trước nữa?"
+    expect:
+      route: data
+      intent: explain_change
+      period: "tuần trước"
+      reference: {query: kpi_summary, numbers: [revenue]}
+      contains_all: ["nguyên nhân", "đề xuất"]
+      judge: "Câu đầu là kết luận (tăng/giảm bao nhiêu, nguyên nhân chính). Nguyên nhân xếp theo mức đóng góp và có số tiền. Có phần cần kiểm tra (giả thuyết) và tối đa 3 đề xuất cụ thể (làm gì, ở đâu, xem lại bằng chỉ số nào). KHÔNG hứa kết quả bằng con số, KHÔNG đề xuất đổi giá / đóng cửa hàng / cắt nhân sự, không có số nào ngoài dữ liệu."
+
+  - id: analyze_last_month_actions
+    tags: [data, deep]
+    question: "Phân tích doanh thu tháng trước giúp mình, nên làm gì?"
+    expect:
+      route: data
+      intent: explain_change
+      period: "tháng trước"
+      contains_any: ["đề xuất", "nên"]
+      judge: "Tách phần chênh lệch do lịch (số ngày cuối tuần khác nhau) nếu dữ liệu có; nêu cửa hàng / kênh đóng góp nhiều nhất; đề xuất bám vào số liệu, không chung chung."
+
   # ------------------------------------------------------------ dashboard / biểu đồ
   - id: dashboard_week
     tags: [smoke, visual]

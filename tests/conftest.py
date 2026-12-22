@@ -14,6 +14,14 @@ def fake_settings(monkeypatch):
         lambda: SimpleNamespace(db_schema="dwh"),
     )
 
+@pytest.fixture(autouse=True)
+def deep_llm_uses_fake_llm(monkeypatch):
+    """Chế độ phân tích sâu (node chat) gọi _common.get_deep_llm. Test thay get_llm bằng LLM giả thì model
+    phân tích sâu cũng dùng LLM giả đó, không gọi API thật."""
+    from app.agent.nodes import _common
+    monkeypatch.setattr(_common, "get_deep_llm", lambda agent: _common.get_llm(agent))
+
+
 # Cấu hình khối "tương lai" (coffee + house + misa qua API) để test phần quyền/tool API, vì
 # config/scopes.yaml thật hiện chỉ bật coffee. Dùng: def test_x(api_scopes_config): ...
 API_SCOPES_DATA = {
