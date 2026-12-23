@@ -130,14 +130,15 @@ class Campaign:
     group: str
     agg: Agg
     reach: float                    # cộng tiếp cận các ngày: chỉ đúng khi xem MỘT ngày (tần suất)
+    date_code: str = ""
 
 
 def campaigns(rows: Iterable[AdRow]) -> list[Campaign]:
-    """Gộp theo (page, loại, tên bài), xếp chi tiêu giảm dần."""
+    """Gộp theo (page, mã ngày, loại, tên bài), xếp chi tiêu giảm dần: cùng tên bài khác ngày là hai chiến dịch."""
     buckets: dict[tuple, list[AdRow]] = {}
     for r in rows:
-        buckets.setdefault((r.page, r.ad_type, r.post, r.group), []).append(r)
-    out = [Campaign(p, t, n, g, Agg.of(rs), sum(r.reach for r in rs)) for (p, t, n, g), rs in buckets.items()]
+        buckets.setdefault((r.page, r.ad_type, r.post, r.group, r.date_code), []).append(r)
+    out = [Campaign(p, t, n, g, Agg.of(rs), sum(r.reach for r in rs), d) for (p, t, n, g, d), rs in buckets.items()]
     return sorted(out, key=lambda c: (-c.agg.spend, c.post))
 
 
@@ -156,6 +157,12 @@ class Alert:
     why: str                        # "giá tin nhắn 65.233đ" | "0 tin nhắn"
     ratio: float                    # giá trị ÷ cận trên (nặng nhất lên đầu); 0 kết quả = vô cùng
     spend: float
+    date_code: str = ""
+
+
+def dated(code: str, post: str) -> str:
+    """Tên bài kèm mã ngày: '30.11 | NYNA NGUYỄN TRÃI'."""
+    return f"{code} | {post}" if code else post
 
 
 def vnd(x: Optional[float]) -> str:
@@ -188,10 +195,10 @@ def alerts(rows: Iterable[AdRow], cfg: AdsConfig, thresholds: dict[str, dict[str
         if res is None or res.threshold is None:
             continue
         if res.cost is None:
-            out.append(Alert(c.page, c.ad_type, c.post, f"0 {res.label.lower()}", INF, c.agg.spend))
+            out.append(Alert(c.page, c.ad_type, c.post, f"0 {res.label.lower()}", INF, c.agg.spend, c.date_code))
         elif judge(res.cost, res.threshold) == "bad":
             out.append(Alert(c.page, c.ad_type, c.post, f"{res.metric} {vnd(res.cost)}",
-                             res.cost / res.threshold[1], c.agg.spend))
+                             res.cost / res.threshold[1], c.agg.spend, c.date_code))
     return sorted(out, key=lambda a: (-a.ratio, -a.spend))
 
 

@@ -43,6 +43,7 @@ source:
 # Mẫu tên: Adsplus | Page | Mã ngày | Loại | Tên bài   (vd: Adsplus | Fresh Coffee Beans | 5.12 | Mess | Workshop - Inbox NYNA)
 campaign_name:
   separator: "|"
+  date_part: 3       # đoạn thứ mấy là mã ngày chiến dịch (vd 30.11), hiện trước tên chiến dịch
   type_part: 4       # đoạn thứ mấy là loại ads (đếm từ 1)
   post_part: 5       # đoạn thứ mấy là tên bài (từ đoạn này về sau)
 # Loại ads -> mô tả + kết quả chính dùng để chấm: tuong_tac | tin_nhan | luot_ig | click (CPC).

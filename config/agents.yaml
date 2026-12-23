@@ -27,6 +27,15 @@ agents:
     max_steps: 1        # số vòng tool tối đa mỗi lần được gọi
     timeout_seconds: 45
     max_tokens: 3000    # câu trả lời cuối có bảng số liệu
+    # PHÂN TÍCH SÂU: câu hỏi thuộc deep_intents ("vì sao tăng/giảm" = explain_change) được soạn bằng model mạnh
+    # hơn, theo khung data analyst + đề xuất hành động (prompts/analysis.md, knowledge/levers.md).
+    # Ước tính ~2.000 đ/câu với Sonnet (Haiku ~100 đ). Xoá dòng deep_model để mọi câu dùng model ở trên.
+    # Sonnet lỗi / quá deep_timeout_seconds thì tự soạn lại bằng model ở trên, người dùng vẫn có câu trả lời.
+    deep_model: claude-sonnet-5-5
+    deep_effort: medium     # high = suy luận kỹ hơn nhưng chậm hơn; cả lượt hỏi tối đa INVOKE_TIMEOUT_SECONDS (120s)
+    deep_max_tokens: 6000   # gồm cả token suy nghĩ
+    deep_timeout_seconds: 50
+    deep_intents: [explain_change]
 
   analyst:              # hiểu câu hỏi -> AnalysisBrief (đầu ra ngắn, có khuôn)
     enabled: true

@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 MAX_HISTORY_MESSAGES = 30
 MAX_TOOL_TEXT_EACH = 6000
+TOOL_TEXT_LIMITS = {"explain_change": 10000}   # tool trả nhiều chiều phân tích được dài hơn
 MAX_TOOL_TEXT_TOTAL = 20000
 _WEEKDAYS = ("thứ Hai", "thứ Ba", "thứ Tư", "thứ Năm", "thứ Sáu", "thứ Bảy", "Chủ nhật")
 
@@ -39,6 +40,12 @@ def get_llm(agent: str):
 def get_fast_llm(agent: str):
     """Model rẻ của agent (agents.yaml: fast_model / fast_effort) cho câu hỏi đã có tool viết sẵn."""
     return get_model(agent, fast=True)
+
+
+@lru_cache(maxsize=None)
+def get_deep_llm(agent: str):
+    """Model phân tích sâu của agent (agents.yaml: deep_model / deep_effort ...). Test thay bằng LLM giả."""
+    return get_model(agent, deep=True)
 
 
 def extract_text(content) -> str:
@@ -119,8 +126,9 @@ def tool_results_text(loop: Iterable[BaseMessage]) -> str:
         if not isinstance(m, ToolMessage):
             continue
         text = extract_text(m.content).strip()
-        if len(text) > MAX_TOOL_TEXT_EACH:
-            text = text[:MAX_TOOL_TEXT_EACH] + " …(đã cắt bớt)"
+        limit = TOOL_TEXT_LIMITS.get(m.name or "", MAX_TOOL_TEXT_EACH)
+        if len(text) > limit:
+            text = text[:limit] + " …(đã cắt bớt)"
         if total + len(text) > MAX_TOOL_TEXT_TOTAL:
             parts.append("…(còn kết quả khác, đã bỏ bớt)")
             break

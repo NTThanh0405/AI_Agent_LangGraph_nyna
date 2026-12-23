@@ -212,7 +212,7 @@ def _group_lines(rows: list[AdRow], cfg: AdsConfig, th, max_campaigns: int) -> l
             if res:
                 j = M.judge(res.cost if res.cost is not None else M.INF, res.threshold)
                 extra = f" · {res.metric} {M.vnd(res.cost)}" + (f" [{M.JUDGE_TEXT[j]}]" if j != "na" else "")
-            out.append(f"    - {c.post} [{c.ad_type or '?'}, {page.label if page else c.page}]: {M.vnd(c.agg.spend)}"
+            out.append(f"    - {M.dated(c.date_code, c.post)} [{c.ad_type or '?'}, {page.label if page else c.page}]: {M.vnd(c.agg.spend)}"
                        f"{extra} · CPM {M.vnd(c.agg.cpm)} · CTR {M.num(c.agg.ctr, 2)}%")
             shown += 1
     n_camp = len([c for c in M.campaigns(rows) if c.agg.spend > 0])
@@ -226,7 +226,7 @@ def _alert_lines(rows: list[AdRow], cfg: AdsConfig, th, day: date) -> list[str]:
     if not al:
         return [f"Cảnh báo ngày {_d(day)}: không có chiến dịch ngoài ngưỡng hợp lý."]
     out = [f"Cảnh báo ngày {_d(day)} ({len(al)} chiến dịch ngoài ngưỡng, nặng nhất trước):"]
-    out += [f"- {a.post} [{a.ad_type}]: {a.why} (chi {M.vnd(a.spend)})" for a in al[:15]]
+    out += [f"- {M.dated(a.date_code, a.post)} [{a.ad_type}]: {a.why} (chi {M.vnd(a.spend)})" for a in al[:15]]
     return out
 
 

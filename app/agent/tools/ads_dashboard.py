@@ -59,7 +59,7 @@ def build_payload(ctx: AdsContext, as_of: date, *, generated: str = "", expires:
         days.append(d.isoformat())
     packed = [[day_idx[r.ngay], page_idx[r.page], r.ad_type, r.post, group_idx[r.group], _r(r.spend),
                _r(r.impressions), _r(r.reach), _r(r.clicks), _r(r.engagement), _r(r.messages),
-               -1 if r.ig_visits is None else _r(r.ig_visits), 1 if r.clicks_estimated else 0] for r in rows]
+               -1 if r.ig_visits is None else _r(r.ig_visits), 1 if r.clicks_estimated else 0, r.date_code] for r in rows]
 
     months = []
     hist = M.recent_months(as_of, HISTORY_MONTHS)

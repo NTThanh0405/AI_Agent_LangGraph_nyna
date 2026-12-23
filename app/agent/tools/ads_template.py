@@ -1,7 +1,7 @@
 # app/agent/tools/ads_template.py
 # Template HTML của dashboard CHI PHÍ ADS (bố cục theo bản mẫu "Dashboard Chi phí Ads NYNA Coffee" của Marketing):
-#   - Trang "Tổng quan tháng": 4 thẻ KPI, chi tiêu lũy kế so với kế hoạch/ngân sách + dự báo, chi phí 6 tháng theo
-#     page, Ads / Doanh thu theo tháng, nhóm nội dung lũy kế tháng, chiến dịch ngoài ngưỡng của ngày mới nhất.
+#   - Trang "Tổng quan tháng": 4 thẻ KPI, bộ lọc thời gian (từ ngày – đến ngày), chi tiêu lũy kế
+#     so với kế hoạch/ngân sách + dự báo, chi phí 6 tháng theo page, Ads / Doanh thu theo tháng, nhóm nội dung lũy kế tháng, chiến dịch ngoài ngưỡng của ngày mới nhất.
 #   - Trang "Hằng ngày": chọn ngày + lọc page / loại ads / nhóm nội dung; 8 thẻ chỉ số so với hôm trước (chấm theo
 #     ngưỡng), tiến độ tháng, 7 ngày gần nhất, hiệu quả theo loại ads, bảng nhóm & chiến dịch, cảnh báo.
 # Dữ liệu (ads_dashboard.build_payload) nhúng bằng embed_json (thoát < > & U+2028/2029) trong
@@ -74,6 +74,17 @@ tr.grp td{background:#FBF8F7;font-weight:600}
 .alert .why{color:var(--red);white-space:nowrap;font-variant-numeric:tabular-nums}
 .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 select,.btn{height:34px;padding:0 8px;border:1px solid #D9D4D3;border-radius:6px;background:#fff;font:400 13px inherit;color:var(--ink);cursor:pointer;max-width:100%}
+.tbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;background:var(--soft);border:1px solid var(--line);border-left:4px solid var(--red);border-radius:8px}
+.tbar p{margin:0}
+.tt{display:flex;align-items:center;gap:12px;min-width:0}
+svg.ti{width:36px;height:36px;flex:none;padding:8px;border-radius:8px;background:var(--red);fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round}
+.ts{font-size:12px;color:var(--grey);margin-top:2px}.ts b{color:var(--ink);font-weight:600}
+.tbar .tr{display:flex;align-items:flex-end;gap:8px}
+.tf{display:flex;flex-direction:column;gap:3px;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#5B6270;min-width:0}
+.tf select{height:38px;min-width:150px;padding:0 10px;font-weight:600;font-variant-numeric:tabular-nums}
+.tf select:hover,.tf select:focus-visible{border-color:var(--red)}
+.ta{height:38px;line-height:36px;color:var(--grey)}
+@media (max-width:520px){.tbar .tr{width:100%}.tf{flex:1}.tf select{min-width:0;width:100%}}
 .prog{display:flex;flex-direction:column;gap:4px;min-width:0}
 .prog .pt{display:flex;justify-content:space-between;gap:8px;font-size:12px}
 .prog .pt b{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -113,7 +124,9 @@ const dm = s => s.slice(8, 10) + '/' + s.slice(5, 7);
 const TYPES = {}; D.types.forEach(t => { TYPES[t.code] = t; });
 const PAGES = {}; D.pages.forEach((p, i) => { PAGES[p.name] = Object.assign({color: PAGE_COLORS[i % PAGE_COLORS.length]}, p); });
 const ROWS = D.rows.map(a => ({day: D.days[a[0]], page: D.pages[a[1]].name, plat: D.pages[a[1]].platform, t: a[2],
-  post: a[3], g: D.groups[a[4]].name, s: a[5], i: a[6], r: a[7], c: a[8], e: a[9], m: a[10], v: a[11] < 0 ? null : a[11], est: !!a[12]}));
+  post: a[3], g: D.groups[a[4]].name, s: a[5], i: a[6], r: a[7], c: a[8], e: a[9], m: a[10], v: a[11] < 0 ? null : a[11], est: !!a[12], d: a[13] || ''}));
+// Tên hiện trên dashboard: "mã ngày | loại | tên bài" (vd 30.11 | TT | NYNA NGUYỄN TRÃI).
+const label = c => [c.d, c.t, c.post].filter(Boolean).join(' | ');
 const MONTH_DAYS = D.days.filter(d => d >= D.month.first);
 
 function agg(rs) {
@@ -141,7 +154,7 @@ function mainResult(t, a, plat) {
 }
 function campaigns(rs) {
   const m = new Map();
-  for (const r of rs) { const k = r.page + '\u0001' + r.t + '\u0001' + r.post; if (!m.has(k)) m.set(k, {page: r.page, plat: r.plat, t: r.t, post: r.post, g: r.g, rows: []}); m.get(k).rows.push(r); }
+  for (const r of rs) { const k = r.page + '\u0001' + r.d + '\u0001' + r.t + '\u0001' + r.post; if (!m.has(k)) m.set(k, {page: r.page, plat: r.plat, d: r.d, t: r.t, post: r.post, g: r.g, rows: []}); m.get(k).rows.push(r); }
   return [...m.values()].map(c => Object.assign(c, {a: agg(c.rows), reach: c.rows.reduce((x, r) => x + r.r, 0)})).sort((p, q) => q.a.s - p.a.s || (p.post < q.post ? -1 : 1));
 }
 function alerts(rs) {
@@ -164,7 +177,7 @@ function niceScale(max, n) {
 }
 const axisLbl = (v, step) => v === 0 ? '0' : (v >= 1e6 ? nf(v / 1e6, step < 1e6 ? 1 : 0) + 'tr' : nf(v));
 const kpiTile = (label, value, sub, color, subColor) => '<div class="kpi"><p class="kl">' + esc(label) + '</p><div class="kb"><p class="kv" style="color:' + color + '">' + esc(value) + '</p><p class="ks" style="color:' + (subColor || GREY) + '">' + esc(sub) + '</p></div></div>';
-const alertList = (al, max) => al.length ? al.slice(0, max || 12).map(x => '<div class="alert"><span><b>' + esc(x.c.post) + '</b> <span style="color:#8A90A0">· ' + esc(x.c.t || '?') + (D.pages.length > 1 ? ' · ' + esc(PAGES[x.c.page] ? PAGES[x.c.page].label : x.c.page) : '') + '</span></span><span class="why">' + esc(x.why) + '</span></div>').join('') + (al.length > (max || 12) ? '<p class="note">… và ' + (al.length - (max || 12)) + ' chiến dịch khác</p>' : '') : '<p class="note">Không có chiến dịch ngoài ngưỡng hợp lý.</p>';
+const alertList = (al, max) => al.length ? al.slice(0, max || 12).map(x => '<div class="alert"><span title="' + esc(label(x.c)) + '"><b>' + esc(label(x.c)) + '</b>' + (D.pages.length > 1 ? ' <span style="color:#8A90A0">· ' + esc(PAGES[x.c.page] ? PAGES[x.c.page].label : x.c.page) + '</span>' : '') + '</span><span class="why">' + esc(x.why) + '</span></div>').join('') + (al.length > (max || 12) ? '<p class="note">… và ' + (al.length - (max || 12)) + ' chiến dịch khác</p>' : '') : '<p class="note">Không có chiến dịch ngoài ngưỡng hợp lý.</p>';
 function thresholdNote() {
   const fb = D.th.Facebook || {}, ig = D.th.Instagram || {}, parts = [];
   if (fb.cost_per_message) parts.push('giá tin nhắn ' + rgTxt(fb.cost_per_message));
@@ -194,13 +207,14 @@ function monthStats(asOf) {
 }
 
 // ------------------------------------------------------------------ trang 1: tổng quan tháng
-function burnUp(ms) {
+function burnUp(ms, band) {
   const W = 660, H = 260, x0 = 56, x1 = 648, y0 = 222, yT = 18, N = ms.N;
   let c = 0; const cum = ms.daily.map(v => (c += v));
   const top = Math.max(ms.budget || 0, ms.forecast, cum[cum.length - 1] || 0, ms.plan ? ms.plan * N : 0);
   const sc = niceScale(top * 1.05, 5);
   const X = d => x0 + d / N * (x1 - x0), Y = v => y0 - v / sc.max * (y0 - yT);
   let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Chi tiêu lũy kế so với kế hoạch">';
+  if (band) { const a = X(Number(band[0].slice(8, 10)) - 1); s += '<rect x="' + a + '" y="' + yT + '" width="' + (X(Number(band[1].slice(8, 10))) - a) + '" height="' + (y0 - yT) + '" fill="#F7EDEB"/>'; }
   for (let v = 0; v <= sc.max + 1e-6; v += sc.step) s += '<line x1="' + x0 + '" x2="' + x1 + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#EFEAE9"/><text x="' + (x0 - 6) + '" y="' + (Y(v) + 3) + '" text-anchor="end">' + axisLbl(v, sc.step) + '</text>';
   const ticks = [...new Set([1, 5, 10, 15, 20, 25, N])].filter(d => d <= N);
   ticks.forEach(d => { s += '<text x="' + X(d) + '" y="' + (y0 + 16) + '" text-anchor="middle">' + String(d).padStart(2, '0') + '/' + D.month.key.slice(5) + '</text>'; });
@@ -253,33 +267,64 @@ function adsDtLine() {
 }
 function groupBars(rs) {
   const tot = agg(rs), G = D.groups.map(g => ({g, a: agg(rs.filter(r => r.g === g.name))})).filter(x => x.a.n && (x.a.s > 0 || x.a.m > 0 || x.a.e > 0));
-  if (!G.length) return '<p class="empty">Chưa có chi tiêu trong tháng.</p>';
+  if (!G.length) return '<p class="empty">Chưa có chi tiêu trong kỳ.</p>';
   const mx = k => Math.max(1, ...G.map(x => x.a[k]));
   const cell = (v, max, col, txt) => '<td><div class="row"><div class="bartrack"><div class="bar" style="width:' + (v / max * 100).toFixed(1) + '%;background:' + col + '"></div></div><span class="num">' + txt + '</span></div></td>';
   return '<div class="scroll" style="max-height:none"><table><thead><tr><th>Nhóm</th><th>Chi tiêu</th><th>Tương tác</th><th>Tin nhắn</th></tr></thead><tbody>' +
     G.map(x => '<tr><td style="font-weight:500;white-space:nowrap">' + esc(x.g.name) + '</td>' + cell(x.a.s, mx('s'), RED, vnd(x.a.s) + ' <span style="color:#8A90A0">· ' + pc(tot.s ? x.a.s / tot.s : null) + '</span>') + cell(x.a.e, mx('e'), '#BDB5B3', nf(x.a.e)) + cell(x.a.m, mx('m'), '#D9897F', nf(x.a.m)) + '</tr>').join('') +
     '<tr class="grp"><td>Tổng</td><td class="num">' + vnd(tot.s) + '</td><td class="num">' + nf(tot.e) + '</td><td class="num">' + nf(tot.m) + '</td></tr></tbody></table></div>';
 }
+// Bộ lọc thời gian của trang tổng quan: từ ngày – đến ngày, tính theo ngày lịch (ngày trống số liệu vẫn đếm).
+const ST0 = {from: D.month.first, to: D.as_of};
+const CAL_DAYS = Array.from({length: Number(D.as_of.slice(8, 10))}, (_, i) => D.month.key + '-' + String(i + 1).padStart(2, '0'));
+const rangeDays = () => CAL_DAYS.filter(d => d >= ST0.from && d <= ST0.to);
+function timeCard() {
+  const n = rangeDays().length;
+  const whole = ST0.from === D.month.first && ST0.to === D.as_of;
+  const field = (k, name) => '<label class="tf"><span>' + name + '</span><select data-t="' + k + '">' + CAL_DAYS.map(d => '<option value="' + d + '"' + (d === ST0[k] ? ' selected' : '') + '>' + dmy(d) + '</option>').join('') + '</select></label>';
+  const icon = '<svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>';
+  return '<div class="tbar"><div class="tt">' + icon + '<div><p class="h">Khoảng thời gian</p><p class="ts"><b>' + n + ' ngày</b> · ' + (whole ? 'lũy kế tháng ' + esc(D.month.label) : 'hai biểu đồ theo tháng giữ nguyên') + '</p></div></div>' +
+    '<div class="tr">' + field('from', 'Từ ngày') + '<span class="ta" aria-hidden="true">→</span>' + field('to', 'Đến ngày') + '</div></div>';
+}
+function rangeTiles(ms, rs, days) {
+  const n = days.length, a = agg(rs), perDay = n ? a.s / n : 0, plan = ms.plan ? ms.plan * n : null;
+  const mess = agg(rs.filter(r => TYPES[r.t] && TYPES[r.t].result === 'tin_nhan'));
+  const over = plan ? a.s / plan - 1 : null;
+  return [
+    kpiTile('Chi phí ads trong kỳ', tr(a.s, 2), ms.budget ? pc(a.s / ms.budget) + ' ngân sách tháng · ' + n + ' ngày' : n + ' ngày', RED),
+    kpiTile('So với kế hoạch kỳ', over == null ? 'Chưa có' : (over >= 0 ? '+' : '−') + pc(Math.abs(over)), plan ? 'Kế hoạch ' + tr(plan, 2) : 'Chưa đặt ngân sách tháng', over > .1 ? RED : INK),
+    kpiTile('Ads TB / ngày', vnd(perDay), ms.plan ? 'Kế hoạch ' + vnd(ms.plan) + '/ngày' : 'Chưa có kế hoạch ngày', INK, ms.plan && perDay > ms.plan * 1.1 ? RED : GREY),
+    kpiTile('Tin nhắn mới', nf(a.m), mess.cpmsg != null ? 'Giá tin nhắn ' + vnd(mess.cpmsg) : 'Chưa có giá tin nhắn', INK)
+  ].join('');
+}
 function page0() {
   const ms = monthStats(D.as_of), k = ms.k;
   const budgetSub = ms.budget ? pc(ms.spend / ms.budget) + ' ngân sách · ' + pc(ms.timeP) + ' thời gian' : 'Chưa đặt ngân sách tháng · ' + pc(ms.timeP) + ' thời gian';
   const over = ms.budget ? ms.forecast / ms.budget - 1 : null;
+  // Ngân sách còn lại + cảnh báo: đã vượt / đang chi nhanh (dự báo vượt) / còn dư theo tốc độ hiện tại.
+  const left = ms.budget ? ms.budget - ms.spend : null, daysLeft = ms.N - ms.run;
+  const leftSub = left == null ? 'Chưa đặt ngân sách tháng'
+    : left < 0 ? 'Đã chi vượt ngân sách ' + tr(-left, 2)
+    : over > 0 ? 'Chi quá nhanh: dự báo vượt ' + tr(ms.forecast - ms.budget, 2) + (daysLeft ? ' · nên ≤ ' + vnd(left / daysLeft) + '/ngày' : '')
+    : 'Vẫn còn dư: dự báo thừa ' + tr(ms.budget - ms.forecast, 2) + ' cuối tháng';
   const tiles = [
-    kpiTile('Chi phí ads lũy kế', tr(ms.spend, 2), budgetSub, RED, ms.budget && ms.spend / ms.budget > ms.timeP * 1.1 ? RED : GREY),
-    kpiTile('Dự báo cả tháng', tr(ms.forecast, 2), ms.budget ? 'Ngân sách ' + tr(ms.budget, 2) + ' · ' + (over >= 0 ? '+' : '−') + pc(Math.abs(over)) : 'Theo tốc độ chi hiện tại', INK, over > 0 ? RED : GREY),
+    kpiTile('Ngân sách đã chi tiêu', tr(ms.spend, 2), budgetSub, RED, ms.budget && ms.spend / ms.budget > ms.timeP * 1.1 ? RED : GREY),
+    kpiTile('Ngân sách còn lại', left == null ? 'Chưa có' : (left < 0 ? '−' : '') + tr(Math.abs(left), 2), leftSub, left < 0 ? RED : INK, left == null ? GREY : (left < 0 || over > 0 ? RED : GOOD)),
     kpiTile('Ads TB / ngày', vnd(ms.perDay), ms.plan ? 'Kế hoạch ' + vnd(ms.plan) + '/ngày' : 'Chưa có kế hoạch ngày', INK, ms.plan && ms.perDay > ms.plan * 1.1 ? RED : GREY),
     kpiTile('Ads / Doanh thu', ms.adsDT != null ? pc(ms.adsDT, 2) : 'Chưa có', ms.adsDT != null ? (k.ratio != null ? 'Mục tiêu ≤ ' + pc(k.ratio, 2) + ' · 1đ ads → ' + nf(ms.rev / ms.spend) + 'đ DT' : '1đ ads → ' + nf(ms.rev / ms.spend) + 'đ DT') : (D.revenue_note || 'Chưa có doanh thu'), ms.adsDT == null ? GREY : (k.ratio != null && ms.adsDT > k.ratio ? RED : GOOD), GREY)
   ].join('');
   const legendP = D.pages.map(p => '<span><span class="sw" style="background:' + PAGES[p.name].color + '"></span>' + esc(p.label) + '</span>').join('');
-  const al = alerts(ROWS.filter(r => r.day === D.as_of));
-  return '<section class="grid g4">' + tiles + '</section>' +
-    '<div class="grid g2"><div class="card"><p class="h">Chi tiêu lũy kế tháng ' + esc(D.month.label) + ' so với kế hoạch (triệu đồng)</p>' + burnUp(ms) +
+  const whole = ST0.from === D.month.first && ST0.to === D.as_of;
+  const rs = whole ? ms.rs : inRange(ST0.from, ST0.to), span = dm(ST0.from) + ' – ' + dm(ST0.to);
+  const al = alerts(whole ? ROWS.filter(r => r.day === D.as_of) : rs);
+  return timeCard() + '<section class="grid g4">' + (whole ? tiles : rangeTiles(ms, rs, rangeDays())) + '</section>' +
+    '<div class="grid g2"><div class="card"><p class="h">Chi tiêu lũy kế tháng ' + esc(D.month.label) + ' so với kế hoạch (triệu đồng)</p>' + burnUp(ms, whole ? null : [ST0.from, ST0.to]) +
     '<div class="legend"><span><span class="sw" style="height:3px;width:14px;background:' + RED + '"></span>Thực tế lũy kế</span>' + (ms.plan ? '<span><span class="sw" style="height:2px;width:14px;background:#BDB5B3"></span>Kế hoạch ' + vnd(ms.plan) + '/ngày</span>' : '') + '<span style="color:' + RED + '">- - Dự báo theo tốc độ hiện tại</span></div></div>' +
     '<div class="card"><p class="h">Chi phí ads theo tháng và page · ' + D.months.length + ' tháng gần nhất (triệu đồng)</p>' + monthlyBars() +
     '<div class="legend">' + legendP + '<span><span class="sw" style="border:1.5px dashed ' + RED + ';background:none"></span>Dự báo ' + esc(D.month.short) + '</span><span>· cạnh tên tháng = tổng</span></div></div></div>' +
     '<div class="grid g3"><div class="card"><p class="h">Ads / Doanh thu theo tháng</p>' + adsDtLine() + (D.months.some(m => m.current && m.ads_dt != null) ? '<p class="note">* tháng đang chạy: lũy kế đến ' + dm(D.as_of) + '. Doanh thu toàn chuỗi (gồm VAT) từ iPOS.</p>' : '') + '</div>' +
-    '<div class="card"><p class="h">Nhóm nội dung · lũy kế tháng (01–' + dm(D.as_of) + ')</p>' + groupBars(ms.rs) + '</div>' +
-    '<div class="card warn"><p class="h">Chiến dịch ngoài ngưỡng hợp lý · ' + dm(D.as_of) + '</p>' + alertList(al, 10) + '<p class="note" style="margin-top:auto">' + esc(thresholdNote()) + '</p></div></div>';
+    '<div class="card"><p class="h">Nhóm nội dung · ' + (whole ? 'lũy kế tháng (01–' + dm(D.as_of) + ')' : span) + '</p>' + groupBars(rs) + '</div>' +
+    '<div class="card warn"><p class="h">Chiến dịch ngoài ngưỡng hợp lý · ' + (whole ? dm(D.as_of) : span) + '</p>' + alertList(al, 10) + '<p class="note" style="margin-top:auto">' + esc(thresholdNote()) + '</p></div></div>';
 }
 
 // ------------------------------------------------------------------ trang 2: hằng ngày
@@ -334,7 +379,7 @@ function campaignTable(rs, tot) {
       const sec = T && !isMsg;
       const jCpm = sec ? judge(c.a.cpm, R.cpm) : 'na', jCtr = sec ? judge(c.a.ctr, R.ctr, true) : 'na', jCpc = sec && c.a.c ? judge(c.a.cpc, R.cpc) : 'na';
       const fq = c.rows.length === 1 && c.reach ? nf(c.a.i / c.reach, 2) : '–';
-      return '<tr><td>' + esc(c.post) + (D.pages.length > 1 && ST.page === 'all' ? ' <span style="color:#8A90A0">· ' + esc(PAGES[c.page] ? PAGES[c.page].label : c.page) + '</span>' : '') + '</td><td><span class="tag ' + esc(c.t) + '">' + esc(c.t || '?') + '</span></td><td class="num">' + vnd(c.a.s) + '</td><td class="num"></td><td class="num">' + nf(c.a.e) + '</td><td class="num ' + cls(jE) + '">' + vnd(c.a.cpe) + '</td><td class="num">' + (c.a.m ? nf(c.a.m) : '–') + '</td><td class="num ' + cls(jM) + '">' + vnd(c.a.cpmsg) + '</td><td class="num ' + cls(jCpm) + '">' + vnd(c.a.cpm) + '</td><td class="num ' + cls(jCtr) + '">' + (c.a.ctr != null ? nf(c.a.ctr, 2) + '%' : '–') + '</td><td class="num ' + cls(jCpc) + '">' + vnd(c.a.cpc) + (c.a.est ? '*' : '') + '</td><td class="num">' + fq + '</td></tr>';
+      return '<tr><td>' + esc(label(c)) + (D.pages.length > 1 && ST.page === 'all' ? ' <span style="color:#8A90A0">· ' + esc(PAGES[c.page] ? PAGES[c.page].label : c.page) + '</span>' : '') + '</td><td><span class="tag ' + esc(c.t) + '">' + esc(c.t || '?') + '</span></td><td class="num">' + vnd(c.a.s) + '</td><td class="num"></td><td class="num">' + nf(c.a.e) + '</td><td class="num ' + cls(jE) + '">' + vnd(c.a.cpe) + '</td><td class="num">' + (c.a.m ? nf(c.a.m) : '–') + '</td><td class="num ' + cls(jM) + '">' + vnd(c.a.cpmsg) + '</td><td class="num ' + cls(jCpm) + '">' + vnd(c.a.cpm) + '</td><td class="num ' + cls(jCtr) + '">' + (c.a.ctr != null ? nf(c.a.ctr, 2) + '%' : '–') + '</td><td class="num ' + cls(jCpc) + '">' + vnd(c.a.cpc) + (c.a.est ? '*' : '') + '</td><td class="num">' + fq + '</td></tr>';
     }).join('');
   }).join('');
   return '<div class="card"><p class="h">Chi tiêu theo nhóm nội dung &amp; chiến dịch</p><p class="note">' + n + ' chiến dịch có chi tiêu · <span class="bad">đỏ</span> = xấu hơn ngưỡng · <span class="good">xanh</span> = tốt hơn ngưỡng · ads Mess chỉ chấm giá tin nhắn · dòng nhóm: CP / TT tính trên ads TT, CP / TN trên ads Mess · * click ước tính = chi tiêu ÷ CPC</p><div class="scroll"><table class="wide"><thead><tr><th>Nhóm / chiến dịch</th><th>Loại</th><th class="num">Chi tiêu</th><th class="num">% chi</th><th class="num">Tương tác</th><th class="num">CP / TT</th><th class="num">Tin nhắn</th><th class="num">CP / TN</th><th class="num">CPM</th><th class="num">CTR</th><th class="num">CPC</th><th class="num">Tần suất</th></tr></thead><tbody>' + (body || '<tr><td colspan="12" class="empty">Không có chiến dịch có chi tiêu.</td></tr>') + '</tbody></table></div></div>';
@@ -387,6 +432,15 @@ function page1() {
 }
 
 // ------------------------------------------------------------------ khung
+function draw0() {
+  const host = document.getElementById('p0');
+  host.innerHTML = page0();
+  host.querySelectorAll('select[data-t]').forEach(el => el.addEventListener('change', () => {
+    ST0[el.dataset.t] = el.value;
+    if (ST0.from > ST0.to) ST0[el.dataset.t === 'from' ? 'to' : 'from'] = el.value;
+    draw0();
+  }));
+}
 function draw1() {
   const host = document.getElementById('p1');
   host.innerHTML = page1();
@@ -400,7 +454,7 @@ if (!ROWS.length) {
   document.getElementById('p0').innerHTML = '<p class="empty">Chưa có số liệu ads trong tháng ' + esc(D.month.label) + '.</p>';
   document.getElementById('p1').innerHTML = '<p class="empty">Chưa có số liệu ads.</p>';
 } else {
-  document.getElementById('p0').innerHTML = page0();
+  draw0();
   draw1();
 }
 document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {

@@ -68,6 +68,22 @@ def _pos_int(value, name: str, agent: str) -> int:
     return value
 
 
+def _check_deep(raw: dict, agent: str) -> None:
+    """Khoá tuỳ chọn của chế độ phân tích sâu (deep_*): chỉ kiểm khi có deep_model."""
+    deep = raw.get("deep_model")
+    if deep is None:
+        return
+    if not isinstance(deep, str) or not deep.strip():
+        raise AgentConfigError(f"{agent}.deep_model phải là tên model")
+    _effort(raw.get("deep_effort"), "deep_effort", agent)
+    for key in ("deep_max_tokens", "deep_timeout_seconds"):
+        if raw.get(key) is not None:
+            _pos_int(raw[key], key, agent)
+    intents = raw.get("deep_intents", [])
+    if not isinstance(intents, list) or not all(isinstance(i, str) and i for i in intents):
+        raise AgentConfigError(f"{agent}.deep_intents phải là danh sách intent")
+
+
 def parse_agents_config(data: dict) -> AgentsConfig:
     if not isinstance(data, dict) or not isinstance(data.get("agents"), dict):
         raise AgentConfigError("thiếu mục 'agents'")
@@ -88,6 +104,7 @@ def parse_agents_config(data: dict) -> AgentsConfig:
         if fast_model is not None and (not isinstance(fast_model, str) or not fast_model.strip()):
             raise AgentConfigError(f"{name}.fast_model phải là tên model")
         _effort(raw.get("fast_effort"), "fast_effort", name)
+        _check_deep(raw, name)
         specs[name] = AgentSpec(
             name=name,
             enabled=bool(raw.get("enabled", True)),
@@ -114,26 +131,34 @@ def load_agents_config(path: Optional[str] = None) -> AgentsConfig:
         return parse_agents_config(yaml.safe_load(f))
 
 
-def get_model(agent: str, fast: bool = False):
+def get_model(agent: str, fast: bool = False, deep: bool = False):
     """Trả ChatAnthropic cho agent. Import muộn để test cấu hình không cần cài langchain.
     fast=True: dùng fast_model / fast_effort của agent (agents.yaml) cho câu hỏi đã có tool viết sẵn;
-    agent không khai fast_model thì dùng model thường."""
+    agent không khai fast_model thì dùng model thường.
+    deep=True: dùng deep_model / deep_effort / deep_max_tokens / deep_timeout_seconds (chế độ phân tích sâu);
+    chỉ thử lại 1 lần để một lần quá giờ không ăn hết thời gian của cả lượt hỏi."""
     from langchain_anthropic import ChatAnthropic
 
     from app.config import get_settings
 
     spec = load_agents_config().get(agent)
     s = get_settings()
-    model, effort = spec.model, spec.effort
-    if fast and spec.options.get("fast_model"):
-        model = spec.options["fast_model"].strip()
-        effort = spec.options.get("fast_effort")
+    o = spec.options
+    model, effort, max_tokens, timeout, retries = spec.model, spec.effort, spec.max_tokens, spec.timeout_seconds, 2
+    if deep and o.get("deep_model"):
+        model, effort = o["deep_model"].strip(), o.get("deep_effort")
+        max_tokens = o.get("deep_max_tokens") or max_tokens
+        timeout = o.get("deep_timeout_seconds") or timeout
+        retries = 1
+    elif fast and o.get("fast_model"):
+        model = o["fast_model"].strip()
+        effort = o.get("fast_effort")
     kwargs = dict(
         model=model,
         api_key=s.anthropic_api_key,
-        max_tokens=spec.max_tokens,
-        timeout=spec.timeout_seconds,
-        max_retries=2,
+        max_tokens=max_tokens,
+        timeout=timeout,
+        max_retries=retries,
     )
     if spec.temperature is not None:
         kwargs["temperature"] = spec.temperature
@@ -144,6 +169,17 @@ def get_model(agent: str, fast: bool = False):
 
 def has_fast_model(agent: str) -> bool:
     return bool(load_agents_config().get(agent).options.get("fast_model"))
+
+
+def deep_intents(agent: str) -> tuple[str, ...]:
+    """Các intent được soạn bằng deep_model; () nếu agent không khai deep_model (tắt chế độ phân tích sâu)."""
+    o = load_agents_config().get(agent).options
+    return tuple(o.get("deep_intents") or ()) if o.get("deep_model") else ()
+
+
+def deep_timeout(agent: str) -> int:
+    spec = load_agents_config().get(agent)
+    return spec.options.get("deep_timeout_seconds") or spec.timeout_seconds
 
 
 def recursion_limit(cfg: Optional[AgentsConfig] = None) -> int:

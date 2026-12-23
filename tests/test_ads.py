@@ -290,6 +290,55 @@ def test_dashboard_js_syntax(cfg, tmp_path):
     assert r.returncode == 0, r.stderr
 
 
+def test_campaign_date_code_splits_and_labels(cfg):
+    rows = [HDR_EN,
+            ["", "07/12", "Adsplus | P | 30.11 | TT | NYNA NGUYỄN TRÃI", "90.000", "100", "90", "5", "0", "0"],
+            ["", "07/12", "Adsplus | P | 5.12 | TT | NYNA NGUYỄN TRÃI", "80.000", "100", "90", "5", "0", "0"],
+            ["", "07/12", "Tên lạ", "1.000", "100", "90", "5", "1", "0"]]
+    out, _ = parse_report_tab(rows, page="AVENTURE EVERYDAY", tab="ads_hn", cfg=cfg, today=TODAY)
+    assert [r.date_code for r in out] == ["30.11", "5.12", ""]
+    al = M.alerts(out[:2], cfg, cfg.thresholds)
+    assert [M.dated(a.date_code, a.post) for a in al] == ["30.11 | NYNA NGUYỄN TRÃI", "5.12 | NYNA NGUYỄN TRÃI"]
+    ctx = ctx_for(cfg)
+    ctx.data.rows.extend(out[:2])
+    packed = AD.build_payload(ctx, date(2026, 12, 7))["rows"]
+    assert {"30.11", "5.12"} <= {r[13] for r in packed}
+
+
+_DOM_STUB = """
+const EL = {};
+const mk = () => ({innerHTML: '', textContent: '', hidden: false, querySelectorAll: () => [], querySelector: () => null});
+globalThis.document = {getElementById: id => EL[id] || (EL[id] = Object.assign(mk(), id === 'data' ? {textContent: DATA} : {})),
+  querySelectorAll: () => []};
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="máy không có node")
+def test_dashboard_js_renders_filter_and_labels(cfg, tmp_path):
+    ctx = ctx_for(cfg)
+    ctx.data.rows.append(AdRow(date(2026, 12, 7), "AVENTURE EVERYDAY", "x", "TT", "NYNA NGUYỄN TRÃI", "Chi nhánh",
+                               spend=90000, impressions=100, date_code="30.11"))
+    html = render_ads_html(AD.build_payload(ctx, date(2026, 12, 7)))
+    data = re.search(r'<script type="application/json" id="data">(.*?)</script>', html, re.S).group(1)
+    js = html.split("<script>")[1].split("</script>")[0]
+    probe = """
+const whole = EL.p0.innerHTML, daily = EL.p1.innerHTML;
+ST0.from = '2026-12-02'; ST0.to = '2026-12-06'; draw0();
+console.log(JSON.stringify({whole, daily, part: EL.p0.innerHTML}));
+"""
+    f = tmp_path / "r.js"
+    f.write_text(f"const DATA = {json.dumps(data)};{_DOM_STUB}{js}{probe}", encoding="utf-8")
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert "30.11 | TT | NYNA NGUYỄN TRÃI" in out["daily"]
+    assert "Ngân sách đã chi tiêu" in out["whole"] and "Ngân sách còn lại" in out["whole"]
+    assert "Từ ngày" in out["whole"] and "<b>7 ngày</b>" in out["whole"]
+    # 02–05/12 không có dòng số liệu nhưng vẫn đếm theo ngày lịch
+    assert "<b>5 ngày</b>" in out["part"] and "Chi phí ads trong kỳ" in out["part"]
+    assert "Ngân sách còn lại" not in out["part"]
+
+
 # ----------------------------------------------------------------------------- pipeline
 
 def test_ready_tool_and_page_allowed():
