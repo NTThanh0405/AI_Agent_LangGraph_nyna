@@ -71,6 +71,7 @@ class AdsConfig:
     thresholds_brand: str
     columns: dict[str, tuple[str, ...]]
     separator: str
+    date_part: int
     type_part: int
     post_part: int
     ad_types: dict[str, AdType]
@@ -144,11 +145,12 @@ def parse_ads_config(data) -> AdsConfig:
     cn = data.get("campaign_name") or {}
     sep = _str(cn.get("separator", "|"), "campaign_name.separator")
     try:
+        date_part = int(cn.get("date_part", 3))
         type_part, post_part = int(cn.get("type_part", 4)), int(cn.get("post_part", 5))
     except (TypeError, ValueError):
-        raise AdsConfigError("campaign_name.type_part / post_part: phải là số")
-    if type_part < 1 or post_part < 1:
-        raise AdsConfigError("campaign_name.type_part / post_part: đếm từ 1")
+        raise AdsConfigError("campaign_name.date_part / type_part / post_part: phải là số")
+    if date_part < 1 or type_part < 1 or post_part < 1:
+        raise AdsConfigError("campaign_name.date_part / type_part / post_part: đếm từ 1")
 
     ad_types: dict[str, AdType] = {}
     for code, v in (data.get("ad_types") or {}).items():
@@ -233,7 +235,7 @@ def parse_ads_config(data) -> AdsConfig:
         scope=_str(src.get("scope", "ads"), "source.scope"), tabs=tabs,
         thresholds_tab=_str(src.get("thresholds_tab"), "source.thresholds_tab", required=False),
         thresholds_brand=_str(src.get("thresholds_brand", "COFFEE"), "source.thresholds_brand"),
-        columns=columns, separator=sep, type_part=type_part, post_part=post_part, ad_types=ad_types, pages=pages,
+        columns=columns, separator=sep, date_part=date_part, type_part=type_part, post_part=post_part, ad_types=ad_types, pages=pages,
         groups=tuple(groups), other_group=_str(data.get("other_group", "Khác"), "other_group"),
         thresholds=thresholds, monthly_kpi=monthly, revenue_sources=sources,
     )

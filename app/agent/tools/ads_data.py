@@ -43,6 +43,7 @@ class AdRow:
     messages: float = 0.0
     ig_visits: Optional[float] = None   # None = tab không có cột này
     clicks_estimated: bool = False      # click suy ra từ chi tiêu ÷ CPC (tab không có cột click)
+    date_code: str = ""                 # mã ngày trong tên chiến dịch (vd "30.11"); "" nếu tên không đúng mẫu
 
 
 @dataclass
@@ -83,6 +84,12 @@ def classify_campaign(name: str, cfg: AdsConfig) -> tuple[str, str]:
     known = {c.casefold(): c for c in cfg.ad_types}
     ad_type = known.get(ad_type.casefold(), ad_type)
     return ad_type, post or str(name).strip()
+
+
+def campaign_date_code(name: str, cfg: AdsConfig) -> str:
+    """Mã ngày của chiến dịch ('30.11'), chỉ lấy khi tên đúng mẫu đủ đoạn."""
+    parts = [p.strip() for p in str(name).split(cfg.separator)]
+    return parts[cfg.date_part - 1] if len(parts) >= max(cfg.post_part, cfg.date_part) else ""
 
 
 def content_group(post: str, cfg: AdsConfig) -> str:
@@ -212,6 +219,7 @@ def parse_report_tab(rows: list[list[str]], *, page: str, tab: str, cfg: AdsConf
                 spend=spend, impressions=_num(row, mp.get("hien_thi")), reach=_num(row, mp.get("tiep_can")),
                 clicks=clicks, engagement=_num(row, mp.get("tuong_tac")), messages=_num(row, mp.get("tin_nhan")),
                 ig_visits=_num(row, mp["luot_ig"]) if "luot_ig" in mp else None, clicks_estimated=est,
+                date_code=campaign_date_code(name, cfg),
             ))
     if mapping is None:
         warnings.append(f"tab {tab}: không tìm thấy dòng tiêu đề (cần cột ngày, tên chiến dịch, chi tiêu)")
