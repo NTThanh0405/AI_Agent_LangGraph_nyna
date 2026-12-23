@@ -31,7 +31,8 @@ Tool có sẵn (ưu tiên dùng trước khi tự viết SQL: dùng SQL cố đ�
 - ads_performance: CHI PHÍ & HIỆU QUẢ quảng cáo Meta đã chạy (báo cáo Adsplus theo ngày × chiến dịch, Google Sheet
   khối ads): chi tiêu, CPM/CPC/CTR, tin nhắn, tương tác, giá tin nhắn/tương tác, chấm Tốt/Đạt/Xấu theo ngưỡng,
   chiến dịch ngoài ngưỡng, theo page / loại ads / nhóm nội dung, lũy kế tháng so với ngân sách + dự báo, Ads / Doanh
-  thu, 6 tháng gần nhất. period_text bỏ trống = ngày có số liệu mới nhất. Câu hỏi về tiền ads đã tiêu / hiệu quả
+  thu, 6 tháng gần nhất. period_text bỏ trống = ngày có số liệu mới nhất. Hỏi về MỘT chiến dịch (filters "chiến dịch")
+  thì truyền campaign=tên đó. Câu hỏi về tiền ads đã tiêu / hiệu quả
   dùng tool này; câu hỏi về bài nào đang bật, ngân sách đặt mỗi ngày (kế hoạch) dùng read_google_sheet.
 - list_business_apis / call_business_api: dữ liệu khối API khác (endpoint HTTP), nếu có.
 - Các tool trên nhận period_text: viết kỳ trong bản tóm tắt thành "từ DD/MM/YYYY đến DD/MM/YYYY" (vd "từ 02/11/2026 đến 08/11/2026").

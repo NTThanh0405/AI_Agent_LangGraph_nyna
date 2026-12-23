@@ -313,10 +313,52 @@ def build_report_text(ctx: AdsContext, start: date, end: date, *, asked_period: 
     return text if len(text) <= MAX_OUTPUT_CHARS else text[:MAX_OUTPUT_CHARS] + "\n...(cắt bớt)"
 
 
+def build_campaign_text(ctx: AdsContext, campaign: str, start: date, end: date,
+                        *, today: Optional[date] = None) -> str:
+    """Số liệu của RIÊNG một chiến dịch (khớp theo tên bài) trong kỳ; không khớp thì gợi ý tên gần giống."""
+    from app.agent.tools.ads_match import contains, words  # ads_match import ads_tools
+    cfg, data, th = ctx.cfg, ctx.data, ctx.data.thresholds
+    want = words(campaign)
+    posts = {r.post: words(r.post) for r in data.rows}
+    names = [p for p, w in posts.items() if w == want] or sorted(p for p, w in posts.items() if contains(w, want))
+    if not names:
+        near = sorted(p for p, w in posts.items() if set(w) & set(want))[:10]
+        return (f"Không có chiến dịch quảng cáo nào tên '{campaign}' trong sheet báo cáo ads."
+                + (" Tên gần giống: " + "; ".join(near) if near else ""))
+    mine = [r for r in data.rows if r.post in names]
+    end = min(end, data.last_day)
+    head = [f"CHIẾN DỊCH QUẢNG CÁO {'; '.join(names)} (số liệu quảng cáo Meta từ sheet Adsplus, KHÔNG phải bán hàng).",
+            FEE_NOTE]
+    if today is not None and end >= today:
+        head.append(f"Số liệu ngày {_d(today)} mới đến giờ đọc sheet (chưa đủ ngày).")
+    rows = [r for r in mine if start <= r.ngay <= end]
+    if not rows:
+        return "\n".join(head + [
+            f"Kỳ {_d(start)}–{_d(end)}: chiến dịch không có số liệu. Có số liệu từ "
+            f"{_d(min(r.ngay for r in mine))} đến {_d(max(r.ngay for r in mine))}."])
+    body = [f"NGÀY {_d(end)}:" if start == end else f"KỲ {_d(start)}–{_d(end)}:"]
+    for c in M.campaigns(rows):
+        page = cfg.pages.get(c.page)
+        res = M.main_result(c.ad_type, c.agg, page.platform if page else "Facebook", cfg, th)
+        body.append(f"* {M.dated(c.date_code, c.post)} [{c.ad_type or '?'}, {page.label if page else c.page}]")
+        body.append(f"- Chi tiêu {M.vnd(c.agg.spend)} · hiển thị {M.num(c.agg.impressions)} · click "
+                    f"{M.num(c.agg.clicks)}" + (" (ước tính)" if c.agg.clicks_estimated else ""))
+        body.append(f"- Tương tác {M.num(c.agg.engagement)} · tin nhắn {M.num(c.agg.messages)}"
+                    + (" · " + _judged(res.metric, res.cost, M.vnd(res.cost), res.threshold) if res else ""))
+        body.append(f"- CPM {M.vnd(c.agg.cpm)} · CPC {M.vnd(c.agg.cpc)} · CTR {M.num(c.agg.ctr, 2)}%")
+    if start != end:
+        per_day = sorted(M.by_key(rows, lambda r: r.ngay.isoformat()).items())
+        body.append("Theo ngày: " + "; ".join(
+            f"{date.fromisoformat(k):%d/%m} chi {M.vnd(a.spend)}, tương tác {M.num(a.engagement)}, "
+            f"tin nhắn {M.num(a.messages)}" for k, a in per_day[-31:]))
+    text = "\n".join(head + body)
+    return text if len(text) <= MAX_OUTPUT_CHARS else text[:MAX_OUTPUT_CHARS] + "\n...(cắt bớt)"
+
+
 # ----------------------------------------------------------------------------- tool
 
 @tool
-async def ads_performance(config: RunnableConfig, period_text: str = "") -> str:
+async def ads_performance(config: RunnableConfig, period_text: str = "", campaign: str = "") -> str:
     """Chi phí và hiệu quả QUẢNG CÁO META (Facebook + Instagram) của NYNA Coffee theo ngày × chiến dịch, từ báo cáo
     Adsplus trong Google Sheet: chi tiêu, CPM, CPC, CTR, tin nhắn & giá tin nhắn, tương tác & giá tương tác, chi phí
     / lượt truy cập trang IG, chấm Đạt/Tốt/Xấu theo ngưỡng hợp lý của Marketing, chiến dịch ngoài ngưỡng (cảnh báo),
@@ -325,6 +367,8 @@ async def ads_performance(config: RunnableConfig, period_text: str = "") -> str:
 
     - period_text: cụm thời gian người dùng nói ("hôm qua", "tuần này", "tháng 11", "từ 01/12/2026 đến 07/12/2026").
       Bỏ trống = NGÀY TRỌN VẸN CÓ SỐ LIỆU MỚI NHẤT (thường là hôm qua; báo cáo một ngày, so với hôm trước). Kỳ một ngày cũng so với hôm trước.
+    - campaign: tên một chiến dịch / "danh mục" quảng cáo người dùng hỏi (vd "Đặt phòng private boardgame"); có thì
+      chỉ trả số liệu của chiến dịch đó. Bỏ trống = toàn bộ tài khoản.
     Dùng đúng số tool trả về, không tự cộng lại. Chi tiêu chưa gồm phí Adsplus 15% + VAT 8%.
     """
     user_id, role = _caller(config)
@@ -353,4 +397,6 @@ async def ads_performance(config: RunnableConfig, period_text: str = "") -> str:
             return f"Không hiểu khoảng thời gian '{text}': {e}. Hãy viết dạng 'từ DD/MM/YYYY đến DD/MM/YYYY'."
         start, end = p.start, p.end
     logger.info("ads_performance %s–%s (user_id=%s, role=%s)", start, end, user_id, role)
+    if (campaign or "").strip():
+        return build_campaign_text(ctx, campaign.strip(), start, end, today=today)
     return build_report_text(ctx, start, end, asked_period=text, today=today)

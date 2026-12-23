@@ -4,6 +4,7 @@
 # nên khoảng ngày luôn giống đường tắt báo cáo và các lệnh /tuan /thang (LLM không tự tính ngày).
 
 import logging
+import re
 from typing import Optional
 
 from langchain_core.exceptions import OutputParserException
@@ -13,6 +14,7 @@ from app.agent import knowledge
 from app.agent.contracts import AnalysisBrief
 from app.agent.nodes import _common as C
 from app.agent.periods import PeriodError, resolve_period
+from app.agent.tools import ads_match
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,45 @@ def build_brief(out: Optional[AnalystOutput], question: str) -> AnalysisBrief:
         return AnalysisBrief(question=q, intent=data.get("intent") or "lookup")
 
 
+# Khối dữ liệu -> (tên mảng khi hỏi lại, cách câu hỏi lại hay nhắc tới mảng đó)
+AREAS = {
+    "coffee": ("bán hàng (coffee)", re.compile(r"bán hàng|\(coffee\)")),
+    "nvl": ("kho nguyên vật liệu (NVL)", re.compile(r"\bnvl\b|nguyên (vật )?liệu|\bkho\b")),
+    "ads": ("quảng cáo (ads)", re.compile(r"\bads\b|quảng cáo")),
+}
+
+
+def limit_clarify(brief: AnalysisBrief, scopes) -> AnalysisBrief:
+    """Câu hỏi lại không được nhắc tới mảng người hỏi không có quyền (không chỉ dựa vào lời dặn trong prompt).
+    Nhắc tới -> viết lại chỉ với các mảng được xem; còn một mảng thì không hỏi nữa. scopes None = không rõ, giữ nguyên."""
+    question = (brief.clarify_question or "").lower()
+    if not question or scopes is None:
+        return brief
+    if not any(area.search(question) for key, (_, area) in AREAS.items() if key not in scopes):
+        return brief
+    names = [name for key, (name, _) in AREAS.items() if key in scopes]
+    asked = f"Bạn muốn xem ở mảng nào: {', '.join(names[:-1])} hay {names[-1]}?" if len(names) > 1 else None
+    return brief.model_copy(update={"clarify_question": asked})
+
+
+def as_campaign_brief(brief: AnalysisBrief, names: list[str]) -> AnalysisBrief:
+    """Câu hỏi nhắc đúng tên chiến dịch ads: lấy số bằng ads_performance, không tra món / nhóm món."""
+    listed = "; ".join(names)
+    return brief.model_copy(update={
+        "intent": brief.intent if brief.intent in ("compare", "trend") else "lookup",
+        "ready_tool": "ads_performance",
+        "filters": {"chiến dịch": listed},
+        "metrics": [],
+        "dimensions": [],
+        "needs_chart": False,
+        "needs_dashboard": False,
+        "dashboard_pages": [],
+        "clarify_question": None,
+        "notes": f"'{listed}' là chiến dịch quảng cáo trong sheet báo cáo ads, KHÔNG phải món bán. "
+                 f"Gọi ads_performance với campaign='{names[0]}'.",
+    })
+
+
 async def analyst_node(state: dict, config: RunnableConfig) -> dict:
     question = C.last_human_text(state["messages"])
     system = C.system_message("analyst", config, [knowledge.business_context(), knowledge.glossary()])
@@ -56,5 +97,16 @@ async def analyst_node(state: dict, config: RunnableConfig) -> dict:
         logger.warning("Analyst trả dữ liệu sai dạng, dùng brief tối thiểu: %s", e)
     if out is not None and not isinstance(out, AnalystOutput):
         out = None
-    brief = build_brief(out, question)
+    cfgv = config.get("configurable") or {}
+    brief = limit_clarify(build_brief(out, question), cfgv.get("user_scopes"))
+    if brief.intent != "dashboard":
+        names, ask = await ads_match.detect_campaigns(
+            question, user_id=cfgv.get("user_id") or state.get("user_id"),
+            role=cfgv.get("user_role") or state.get("user_role"))
+        if names:
+            brief = as_campaign_brief(brief, names)
+            if ask:  # nhiều chiến dịch khớp (hoặc tên giống món): liệt kê để người hỏi chọn
+                scopes = cfgv.get("user_scopes")
+                brief = brief.model_copy(update={"clarify_question": ads_match.which_campaign(
+                    names, sales=scopes is None or "coffee" in scopes)})
     return {"brief": brief.model_dump(mode="json")}

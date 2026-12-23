@@ -69,3 +69,14 @@ def api_scopes_config(monkeypatch):
     except Exception:  # handlers cần Settings; test không dùng handlers thì bỏ qua
         pass
     return cfg
+
+
+@pytest.fixture(autouse=True)
+def analyst_reads_no_ads_sheet(monkeypatch):
+    """Analyst đối chiếu tên chiến dịch ads: trong test không được đọc Google Sheet thật (.env có thể có ADS_SHEET_ID)."""
+    from app.agent.tools import ads_match
+
+    async def no_sheet(**kwargs):
+        raise RuntimeError("test không đọc sheet ads")
+
+    monkeypatch.setattr(ads_match, "load_ads_context", no_sheet)
