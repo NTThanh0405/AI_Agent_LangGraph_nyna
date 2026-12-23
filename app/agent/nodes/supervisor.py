@@ -54,12 +54,15 @@ async def supervisor_node(state: dict, config: RunnableConfig) -> dict:
         # Lượt trước vừa hỏi lại -> lượt này không hỏi lại nữa (tránh hỏi vòng vòng). Mặc định lượt này chưa hỏi.
         update["may_clarify"] = not state.get("clarify_asked")
         update["clarify_asked"] = False
+        # câu /suyluan lượt trước bị hỏi lại -> câu trả lời của người dùng vẫn suy luận sâu
+        update["deep"] = bool(state.get("deep") or state.get("deep_pending"))
+        update["deep_pending"] = False
         state = {**state, **update}
         # đường tắt chỉ xét ở lần đầu của lượt
         rule = router_rules.match_rule(last_human_text(state["messages"]))
         if rule == "smalltalk":
             return {**update, "next_agent": "chat", "brief": {"question": last_human_text(state["messages"]), "intent": "other"}}
-        if rule == "report":
+        if rule == "report" and not update["deep"]:  # /suyluan: không dùng báo cáo dựng sẵn
             cfgv = config.get("configurable") or {}
             text = await router_rules.build_report_text(str(cfgv.get("user_id") or state.get("user_id")),
                                                         cfgv.get("user_role") or state.get("user_role") or "")
@@ -71,7 +74,8 @@ async def supervisor_node(state: dict, config: RunnableConfig) -> dict:
     nxt = decide_next(state, load_agents_config())
     if nxt == CLARIFY:  # câu hỏi lại do Analyst viết là câu trả lời của lượt này: không tốn thêm lần gọi LLM
         question = state["brief"]["clarify_question"]
-        return {**update, "next_agent": END_MARK, "clarify_asked": True, "messages": [AIMessage(content=question)]}
+        return {**update, "next_agent": END_MARK, "clarify_asked": True,
+                "deep_pending": bool(state.get("deep")), "messages": [AIMessage(content=question)]}
     return {**update, "next_agent": nxt}
 
 

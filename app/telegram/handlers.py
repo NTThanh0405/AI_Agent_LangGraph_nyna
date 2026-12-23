@@ -90,6 +90,7 @@ HELP_TEXT = (
     "Lệnh nhanh:\n"
     "/tuan - tình hình kinh doanh tuần này\n"
     "/thang - tình hình kinh doanh tháng này\n"
+    "/suyluan <câu hỏi> - phân tích sâu (nguyên nhân, đề xuất), chậm hơn câu thường\n"
     "/dashboard - dashboard tổng quan tuần trọn vẹn gần nhất; ghi thêm yêu cầu sau lệnh, vd: /dashboard doanh thu tuần trước\n"
     "/new - bắt đầu cuộc trò chuyện mới\n"
     "/sessions - xem, chuyển hoặc xoá các cuộc trò chuyện\n"
@@ -244,7 +245,7 @@ class CallbackAllowlistMiddleware(BaseMiddleware):
 
 # ---------------------------------------------------------------- hỏi đáp với agent
 
-async def _ask(message: Message, user: AllowedUser, graph, pool, text: str) -> None:
+async def _ask(message: Message, user: AllowedUser, graph, pool, text: str, deep: bool = False) -> None:
     """Gửi một câu hỏi cho agent, ghi audit_log và trả lời người dùng."""
     uid = str(user.telegram_id)
 
@@ -260,13 +261,13 @@ async def _ask(message: Message, user: AllowedUser, graph, pool, text: str) -> N
 
     started = time.monotonic()
     async with progress(message):
-        result = await run_turn(graph, pool, user_id=uid, role=user.role, message=text)
+        result = await run_turn(graph, pool, user_id=uid, role=user.role, message=text, deep=deep)
 
     audit_id = await log_turn(
         pool,
         user_id=uid,
         role=user.role,
-        question=text,
+        question=f"/suyluan {text}" if deep else text,
         status="ok" if result.ok else ("busy" if result.busy else "error"),
         duration_ms=int((time.monotonic() - started) * 1000),
         thread_id=result.thread or None,
@@ -386,6 +387,22 @@ async def _shortcut(message: Message, user: AllowedUser, graph, pool, prompt: st
             await message.answer(MSG_DASHBOARD_NEEDS_DB.format(db=", ".join(db_scopes)))
             return
     await _ask(message, user, graph, pool, prompt)
+
+
+MSG_DEEP_USAGE = (
+    "Gõ câu hỏi ngay sau lệnh để mình phân tích sâu, ví dụ:\n"
+    "/suyluan vì sao doanh thu tuần trước giảm?"
+)
+
+
+async def cmd_suyluan(message: Message, user: AllowedUser, graph, pool,
+                      command: CommandObject | None = None) -> None:
+    """/suyluan <câu hỏi>: chỉ lượt này được soạn bằng model mạnh, kèm nguyên nhân và đề xuất."""
+    question = ((command.args if command else None) or "").strip()
+    if not question:
+        await message.answer(MSG_DEEP_USAGE)
+        return
+    await _ask(message, user, graph, pool, question, deep=True)
 
 
 async def cmd_week(message: Message, user: AllowedUser, graph, pool) -> None:
@@ -868,6 +885,7 @@ def build_router() -> Router:
     router.message.register(cmd_help, Command("help"))
     router.message.register(cmd_new, Command("new"))
     router.message.register(cmd_sessions, Command("sessions"))
+    router.message.register(cmd_suyluan, Command("suyluan"))
     router.message.register(cmd_week, Command("tuan"))
     router.message.register(cmd_month, Command("thang"))
     router.message.register(cmd_dashboard, Command("dashboard"))

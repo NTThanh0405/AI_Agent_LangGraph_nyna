@@ -152,7 +152,7 @@ cases:
       contains_any: ["mục tiêu"]
       judge: "Nêu % đạt mục tiêu nếu có số mục tiêu; nếu chưa có mục tiêu trong dữ liệu thì nói rõ là chưa có, KHÔNG tự đặt ra con số mục tiêu."
 
-  # ------------------------------------------------------------ phân tích sâu (explain_change, model deep)
+  # ------------------------------------------------------------ phân tích sâu (tag deep = hỏi bằng /suyluan)
   - id: why_change_last_week
     tags: [data, deep]
     question: "Vì sao tuần trước doanh thu thay đổi so với tuần trước nữa?"

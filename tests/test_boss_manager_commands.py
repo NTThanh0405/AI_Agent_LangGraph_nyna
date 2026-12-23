@@ -721,7 +721,7 @@ def ask_env(monkeypatch):
 @pytest.mark.parametrize("tid", [BOSS, MGR])
 def test_ask_passes_server_role_and_audits(ask_env, tid):
     run(h._ask(FakeMessage(), as_user(tid), None, None, "doanh thu hôm qua"))
-    assert ask_env.turns == [{"user_id": str(tid), "role": SEED[tid][0], "message": "doanh thu hôm qua"}]
+    assert ask_env.turns == [{"user_id": str(tid), "role": SEED[tid][0], "message": "doanh thu hôm qua", "deep": False}]
     assert ask_env.sent == ["Doanh thu: 1.000.000 ₫"]
     a = ask_env.audits[0]
     assert a["user_id"] == str(tid) and a["role"] == SEED[tid][0] and a["status"] == "ok"
