@@ -37,13 +37,15 @@ class AgentState(TypedDict, total=False):
     coder_messages: Annotated[list[AnyMessage], loop_reducer]
     dashboard_done: bool                 # node dashboard (code, không LLM) đã chạy
     dashboard_notes: Optional[str]       # link + kỳ của dashboard, hoặc lý do không dựng được
+    deep: bool                           # người dùng hỏi bằng /suyluan: node chat soạn bằng deep_model
 
     # ---- hỏi lại khi câu hỏi mơ hồ (KHÔNG đặt lại trong new_turn_state: phải nhớ sang lượt sau) ----
     clarify_asked: bool                  # lượt này (sau khi xong: lượt trước) bot đã hỏi lại người dùng
     may_clarify: bool                    # lượt này còn được hỏi lại không (False nếu lượt trước vừa hỏi lại)
+    deep_pending: bool                   # câu /suyluan bị hỏi lại: lượt trả lời vẫn suy luận sâu
 
 
-def new_turn_state(user_id: str, role: str, human_message) -> dict:
+def new_turn_state(user_id: str, role: str, human_message, deep: bool = False) -> dict:
     """State đầu vào cho một lượt hỏi: tin mới + đặt lại mọi trường điều phối của lượt trước."""
     return {
         "messages": [human_message],
@@ -58,4 +60,5 @@ def new_turn_state(user_id: str, role: str, human_message) -> dict:
         "coder_messages": [RESET],
         "dashboard_done": False,
         "dashboard_notes": None,
+        "deep": deep,
     }

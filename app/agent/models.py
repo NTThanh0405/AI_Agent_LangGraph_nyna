@@ -79,9 +79,6 @@ def _check_deep(raw: dict, agent: str) -> None:
     for key in ("deep_max_tokens", "deep_timeout_seconds"):
         if raw.get(key) is not None:
             _pos_int(raw[key], key, agent)
-    intents = raw.get("deep_intents", [])
-    if not isinstance(intents, list) or not all(isinstance(i, str) and i for i in intents):
-        raise AgentConfigError(f"{agent}.deep_intents phải là danh sách intent")
 
 
 def parse_agents_config(data: dict) -> AgentsConfig:
@@ -171,10 +168,9 @@ def has_fast_model(agent: str) -> bool:
     return bool(load_agents_config().get(agent).options.get("fast_model"))
 
 
-def deep_intents(agent: str) -> tuple[str, ...]:
-    """Các intent được soạn bằng deep_model; () nếu agent không khai deep_model (tắt chế độ phân tích sâu)."""
-    o = load_agents_config().get(agent).options
-    return tuple(o.get("deep_intents") or ()) if o.get("deep_model") else ()
+def deep_enabled(agent: str) -> bool:
+    """Agent có khai deep_model (chế độ phân tích sâu /suyluan dùng được)."""
+    return bool(load_agents_config().get(agent).options.get("deep_model"))
 
 
 def deep_timeout(agent: str) -> int:

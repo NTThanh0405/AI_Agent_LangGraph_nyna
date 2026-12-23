@@ -163,6 +163,7 @@ Không có trong repo (nằm trong `.gitignore`, phải tự tạo): `.env`, `co
 | `/new` | Mọi người dùng | Bắt đầu cuộc trò chuyện mới |
 | `/sessions` | Mọi người dùng | Xem, chuyển hoặc xoá các cuộc trò chuyện |
 | `/tuan`, `/thang` | Mọi người dùng | Tình hình kinh doanh tuần này / tháng này (trong khối được xem) |
+| `/suyluan <câu hỏi>` | Mọi người dùng | Phân tích sâu cho riêng câu đó (model mạnh, nêu nguyên nhân và đề xuất), chậm và tốn hơn câu thường. Không gõ lệnh thì trả lời bằng model thường, kể cả câu "vì sao" |
 | `/dashboard [yêu cầu]` | Mọi người dùng có khối dữ liệu trong database | Không kèm gì: dashboard tổng quan tuần trọn vẹn gần nhất. Ghi thêm yêu cầu sau lệnh, ví dụ `/dashboard doanh thu tuần trước` |
 | `/quyen` | Mọi người dùng | Xem mình được xem những khối dữ liệu nào |
 

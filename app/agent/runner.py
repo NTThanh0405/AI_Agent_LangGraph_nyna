@@ -73,7 +73,7 @@ async def _safe_reset(graph, pool, thread: str) -> None:
         logger.exception("Không xoá được phiên %s sau lỗi", thread)
 
 
-async def run_turn(graph, pool, *, user_id: str, role: str, message: str) -> TurnResult:
+async def run_turn(graph, pool, *, user_id: str, role: str, message: str, deep: bool = False) -> TurnResult:
     """Chạy một lượt hỏi. Không raise: mọi lỗi được đổi thành TurnResult(ok=False)."""
     settings = get_settings()
 
@@ -107,7 +107,7 @@ async def run_turn(graph, pool, *, user_id: str, role: str, message: str) -> Tur
         "callbacks": [tracker],                # ghi route + token từng lần gọi model (trace.py)
     }
     # Đặt lại mọi trường điều phối của lượt trước (brief, bước, ghi chú...) cùng với tin mới.
-    initial_state = new_turn_state(user_id, role, HumanMessage(content=message))
+    initial_state = new_turn_state(user_id, role, HumanMessage(content=message), deep=deep)
 
     started = time.monotonic()
     async with lock:

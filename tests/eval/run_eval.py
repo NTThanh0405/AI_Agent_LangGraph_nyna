@@ -336,7 +336,8 @@ async def run_v2(graph, case: Case, thread: str) -> RunOutput:
         try:
             async with asyncio.timeout(timeout):
                 async for chunk in graph.astream(
-                    new_turn_state(cfg["configurable"]["user_id"], case.role, HumanMessage(content=text)),
+                    new_turn_state(cfg["configurable"]["user_id"], case.role, HumanMessage(content=text),
+                                   deep="deep" in case.tags),
                     cfg, stream_mode="updates",
                 ):
                     nodes.extend(k for k in chunk if not k.startswith("__"))

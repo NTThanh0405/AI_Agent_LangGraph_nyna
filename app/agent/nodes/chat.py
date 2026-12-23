@@ -3,8 +3,8 @@
 # nếu có, hoặc trả lời đơn giản / ngoài phạm vi). Yêu cầu chỉ là dashboard thì không qua node này. Không bind tool, nên LLM không thể gọi thêm tool.
 # Giữ tên "chat" vì handlers.py (/reply) ghi state bằng aupdate_state(..., as_node="chat").
 #
-# Chế độ PHÂN TÍCH SÂU: intent nằm trong deep_intents của agent supervisor (agents.yaml, mặc định explain_change)
-# -> soạn bằng deep_model (Sonnet) với thêm prompts/analysis.md + knowledge/levers.md (đề xuất hành động).
+# Chế độ PHÂN TÍCH SÂU: CHỈ bật khi người dùng hỏi bằng lệnh /suyluan (state["deep"]) và agent supervisor có
+# deep_model (agents.yaml) -> soạn bằng deep_model (Sonnet) với thêm prompts/analysis.md + knowledge/levers.md.
 # deep_model lỗi / quá deep_timeout_seconds -> soạn lại bằng model thường với CÙNG system prompt (không sập lượt).
 
 import asyncio
@@ -15,7 +15,7 @@ from typing import Optional
 from langchain_core.runnables import RunnableConfig
 
 from app.agent import knowledge
-from app.agent.models import deep_intents, deep_timeout
+from app.agent.models import deep_enabled, deep_timeout
 from app.agent.nodes import _common as C
 from app.agent.prompts import load_prompt
 from app.config import get_settings
@@ -45,8 +45,7 @@ def _brief_dates(brief: Optional[dict]) -> tuple[Optional[date], Optional[date]]
 
 
 def use_deep(state: dict) -> bool:
-    intent = (state.get("brief") or {}).get("intent")
-    return bool(intent) and intent in deep_intents("supervisor")
+    return bool(state.get("deep")) and deep_enabled("supervisor")
 
 
 async def chat_node(state: dict, config: RunnableConfig) -> dict:
