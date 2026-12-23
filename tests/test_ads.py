@@ -12,11 +12,15 @@ from datetime import date, datetime
 from pathlib import Path
 
 import pytest
+from langchain_core.messages import HumanMessage
 
 from app.agent.contracts import ADS_PAGE, READY_TOOLS, AnalysisBrief
+from app.agent.nodes import analyst
 from app.agent.nodes import dashboard as N
 from app.agent.nodes import router_rules as R
+from app.agent.prompts import load_prompt
 from app.agent.tools import ads_dashboard as AD
+from app.agent.tools import ads_match
 from app.agent.tools import ads_metrics as M
 from app.agent.tools import ads_tools as AT
 from app.agent.tools import dashboard_tools as T
@@ -389,3 +393,125 @@ def test_dashboard_node_builds_ads(monkeypatch):
 
 def test_pages_catalog_lists_ads():
     assert "- Chi phí Ads" in N.pages_catalog()
+
+
+# ----------------------------------------------------------------------------- nhận ra tên chiến dịch trong câu hỏi
+
+def ad_row(day, post, spend):
+    return AdRow(ngay=day, page="Fresh Coffee Beans", campaign=f"Adsplus | P | 23.11 | TT | {post}", ad_type="TT",
+                 post=post, group="Khác", spend=spend, impressions=1000, clicks=10, engagement=100, date_code="23.11")
+
+
+NAMES = ["Đặt phòng private boardgame", "Đặt phòng private", "NYNA MINH KHAI", "Đơn lớn khao lớn", "Mùa đông này",
+         "Workshop - 📩 Inbox NYNA"]
+
+
+@pytest.mark.parametrize("question, expected", [
+    ('cho tôi dữ liệu danh mục Đặt phòng private boardgame theo ngày 21/12', ["Đặt phòng private boardgame"]),
+    ("cho tôi số liệu đặt phòng private boardgame ngày 21/12", ["Đặt phòng private boardgame"]),
+    ("bạn cho tôi xem danh mục workshop inbox nyna hôm qua", ["Workshop - 📩 Inbox NYNA"]),
+    ("chiến dịch NYNA Minh Khai tuần này", ["NYNA MINH KHAI"]),
+    ("doanh thu NYNA Minh Khai tuần này", []),            # hỏi bán hàng
+    ("NYNA Minh Khai tuần này thế nào", []),              # tên ngắn, không nói gì tới ads
+    ("cho tôi danh mục cà phê ngày 21/12", []),
+])
+def test_match_campaigns(question, expected):
+    assert ads_match.match_campaigns(question, NAMES) == expected
+
+
+def test_analyst_routes_campaign_question_to_ads(cfg, monkeypatch):
+    rows = [ad_row(date(2026, 12, 21), "Đặt phòng private boardgame", 111015)]
+
+    async def fake_context(**kwargs):
+        return AT.AdsContext(cfg, AdsData(rows, {}, "config"))
+
+    class Llm:
+        def with_structured_output(self, schema):
+            return self
+
+        async def ainvoke(self, msgs):
+            return analyst.AnalystOutput(question="x", intent="lookup", period_text="21/12/2026",
+                                         filters={"món": "boardgame"}, clarify_question="Món nào?")
+
+    monkeypatch.setattr(ads_match, "load_ads_context", fake_context)
+    monkeypatch.setattr(analyst.C, "get_llm", lambda agent: Llm())
+    state = {"messages": [HumanMessage(content="cho tôi dữ liệu danh mục Đặt phòng private boardgame ngày 21/12")]}
+    brief = asyncio.run(analyst.analyst_node(state, {"configurable": {"user_role": "boss"}}))["brief"]
+    assert brief["ready_tool"] == "ads_performance" and brief["clarify_question"] is None
+    assert brief["filters"] == {"chiến dịch": "Đặt phòng private boardgame"}
+    assert brief["period_start"] == "2026-12-21"
+
+
+def test_campaign_text_only_that_campaign(cfg):
+    day = date(2026, 12, 21)
+    ctx = AT.AdsContext(cfg, AdsData([ad_row(day, "Đặt phòng private boardgame", 111015),
+                                      ad_row(day, "Đặt phòng private", 5000),
+                                      ad_row(day, "Bài khác hẳn", 999000)], {}, "config"))
+    text = AT.build_campaign_text(ctx, "đặt phòng private boardgame", day, day)
+    assert "111.015" in text and "999.000" not in text and "5.000" not in text
+    assert "không có số liệu" in AT.build_campaign_text(ctx, "Đặt phòng private boardgame", date(2026, 12, 1),
+                                                          date(2026, 12, 1))
+    assert "Tên gần giống" in AT.build_campaign_text(ctx, "phòng boardgame vip", day, day)
+
+
+def test_analyst_prompt_asks_which_area_when_unclear():
+    text = load_prompt("analyst")
+    assert "thuộc mảng nào" in text and "coffee" in text and "NVL" in text and "ads" in text
+
+
+ASK_ALL = "Bạn muốn xem ở mảng nào: bán hàng (coffee), kho NVL hay quảng cáo (ads)?"
+
+
+@pytest.mark.parametrize("scopes, expected", [
+    (["ads", "coffee", "nvl"], ASK_ALL),
+    (["ads", "coffee"], "Bạn muốn xem ở mảng nào: bán hàng (coffee) hay quảng cáo (ads)?"),
+    (["coffee"], None),          # còn một mảng: không hỏi
+    ([], None),
+    (None, ASK_ALL),             # không rõ quyền (eval / test): giữ nguyên
+])
+def test_clarify_never_offers_forbidden_area(scopes, expected):
+    brief = AnalysisBrief(question="x", clarify_question=ASK_ALL)
+    assert analyst.limit_clarify(brief, scopes).clarify_question == expected
+
+
+def test_unrelated_clarify_question_is_kept():
+    brief = AnalysisBrief(question="x", clarify_question="Bạn muốn xem cửa hàng nào?")
+    assert analyst.limit_clarify(brief, ["coffee"]).clarify_question == "Bạn muốn xem cửa hàng nào?"
+
+
+PARTIAL = ["Đặt phòng private boardgame", "Đặt phòng private", "Mua cà phê chai", "Cà phê chai Pù Luông",
+           "Tranh thủ cuối tuần", "XÔM TỤ BOARDGAME"]
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("private boardgame", (["Đặt phòng private boardgame"], False)),
+    ("cho tôi dữ liệu private boardgame ngày 21/12", (["Đặt phòng private boardgame"], False)),
+    ("đặt phòng private hôm qua", (["Đặt phòng private"], False)),          # trùng hẳn tên
+    ("cho tôi số liệu cà phê chai", (["Cà phê chai Pù Luông", "Mua cà phê chai"], True)),
+    ("boardgame ngày 21/12", ([], False)),                                  # một chữ: quá chung
+    ("doanh thu private boardgame", ([], False)),
+    ("cuối tuần này thế nào", ([], False)),
+])
+def test_partial_campaigns(question, expected):
+    assert ads_match.partial_campaigns(question, PARTIAL) == expected
+
+
+def test_analyst_lists_campaigns_when_partial_name_is_ambiguous(cfg, monkeypatch):
+    rows = [ad_row(date(2026, 12, 20), "Mua cà phê chai", 1), ad_row(date(2026, 12, 21), "Cà phê chai Pù Luông", 1)]
+
+    async def fake_context(**kwargs):
+        return AT.AdsContext(cfg, AdsData(rows, {}, "config"))
+
+    class Llm:
+        def with_structured_output(self, schema):
+            return self
+
+        async def ainvoke(self, msgs):
+            return analyst.AnalystOutput(question="x")
+
+    monkeypatch.setattr(ads_match, "load_ads_context", fake_context)
+    monkeypatch.setattr(analyst.C, "get_llm", lambda agent: Llm())
+    state = {"messages": [HumanMessage(content="cho tôi số liệu cà phê chai")]}
+    brief = asyncio.run(analyst.analyst_node(state, {"configurable": {"user_scopes": ["ads"]}}))["brief"]
+    assert "- Cà phê chai Pù Luông\n- Mua cà phê chai" in brief["clarify_question"]
+    assert "bán hàng" not in brief["clarify_question"]
