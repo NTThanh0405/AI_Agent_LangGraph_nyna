@@ -28,7 +28,9 @@ Tool có sẵn (ưu tiên dùng trước khi tự viết SQL: dùng SQL cố đ�
   ngữ: số bài theo trạng thái; ngân sách ngày của bài đang chạy (tổng, theo nền tảng, theo mục tiêu); bài thiếu ngân
   sách/khu vực; các cờ (nội dung theo mùa đã qua so với hôm nay, bài trùng nội dung, "Toàn quốc", bài chưa lên); ghi
   STT bài kèm mỗi cờ. Phép đếm/cộng theo nhóm thì ghi rõ từng STT đã tính để bước sau kiểm lại được.
-- ads_performance: CHI PHÍ & HIỆU QUẢ quảng cáo Meta đã chạy (báo cáo Adsplus theo ngày × chiến dịch, Google Sheet
+- ads_performance: brand BẮT BUỘC (coffee | ucav | mupi), lấy từ ads_brands trong bản tóm tắt; nhiều nhãn thì gọi mỗi
+  nhãn một lần, không cộng các nhãn. ads_brands trống thì KHÔNG tự chọn nhãn: ghi lại là cần hỏi người dùng muốn xem
+  ads coffee, ads ucav hay ads mupi. CHI PHÍ & HIỆU QUẢ quảng cáo Meta đã chạy (báo cáo Adsplus theo ngày × chiến dịch, Google Sheet
   khối ads): chi tiêu, CPM/CPC/CTR, tin nhắn, tương tác, giá tin nhắn/tương tác, chấm Tốt/Đạt/Xấu theo ngưỡng,
   chiến dịch ngoài ngưỡng, theo page / loại ads / nhóm nội dung, lũy kế tháng so với ngân sách + dự báo, Ads / Doanh
   thu, 6 tháng gần nhất. period_text bỏ trống = ngày có số liệu mới nhất. Hỏi về MỘT chiến dịch (filters "chiến dịch")

@@ -4,7 +4,8 @@
 #   chào hỏi / cảm ơn              -> đi thẳng tới câu trả lời, bỏ qua bước phân tích
 #   "dashboard [tổng quan|doanh thu] [tuần/tháng này|trước]" (cả lệnh /dashboard không kèm gì)
 #                                   -> dựng trang tong_quan bằng code, bỏ qua cả Analyst (không tốn token)
-#   "dashboard ads / chi phí ads / quảng cáo [tuần/tháng này|trước]" -> dashboard chi phí Ads (chi_phi_ads)
+#   "dashboard ads / chi phí ads / quảng cáo [tuần/tháng này|trước]" -> dashboard chi phí Ads (chi_phi_ads);
+#      phải nêu nhãn (ads coffee | ucav | mupi), chưa nêu thì node dashboard hỏi lại
 # builder.py được import TRONG hàm để agent không import reports ở cấp module (tránh vòng import).
 
 import logging
@@ -12,6 +13,7 @@ import re
 import unicodedata
 from typing import Optional
 
+from app.agent import ads_brand
 from app.agent.contracts import ADS_PAGE, AnalysisBrief
 from app.agent.periods import PeriodError, resolve_period
 
@@ -30,7 +32,8 @@ _SMALLTALK_RE = re.compile(
 # Câu chỉ xin dashboard tổng quan: "dashboard", "tạo dashboard tổng quan tuần trước", "cho tôi xem dashboard tháng này"
 _DASHBOARD_RE = re.compile(
     r"^(tao |xem |gui |lam |mo )?(cho (minh|toi|em) )?(xem |gui )?dashboard"
-    r"( tong quan| doanh thu| (?P<ads>(?:chi phi )?(?:ads|quang cao)(?: meta| facebook)?))?"
+    r"( tong quan| doanh thu| (?P<ads>(?:chi phi )?(?:ads|quang cao)(?: meta| facebook)?)"
+    r"(?P<brand>(?: va)? (?:coffee|cafe|ca phe|ucav|mupi(?: ?land)?))*)?"
     r"(?: (?P<period>(?:tuan|thang) (?:nay|truoc)))?( di| nhe)?$"
 )
 _PERIOD_TEXT = {"tuan nay": "tuần này", "tuan truoc": "tuần trước", "thang nay": "tháng này", "thang truoc": "tháng trước"}
@@ -75,7 +78,8 @@ def dashboard_brief(text: str) -> dict:
             pass
     pages = [ADS_PAGE] if m and m.group("ads") else DASHBOARD_SHORTCUT_PAGES
     brief = AnalysisBrief(question=q, intent="dashboard", needs_dashboard=True,
-                          dashboard_pages=pages, period_start=start, period_end=end)
+                          dashboard_pages=pages, period_start=start, period_end=end,
+                          ads_brands=ads_brand.detect_brands(q) if pages == [ADS_PAGE] else [])
     return brief.model_dump(mode="json")
 
 

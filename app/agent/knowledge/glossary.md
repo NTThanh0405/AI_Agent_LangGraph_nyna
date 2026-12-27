@@ -110,6 +110,7 @@
 - Chiến dịch ngoài ngưỡng (cảnh báo): có chi tiêu mà chỉ số chính xấu hơn cận trên, hoặc chi tiền mà 0 kết quả; xếp theo mức vượt (chỉ số ÷ cận trên).
 - Lũy kế tháng: Ads TB/ngày = lũy kế ÷ số ngày đã chạy; dự báo cả tháng = TB/ngày × số ngày trong tháng; kế hoạch/ngày = ngân sách tháng ÷ số ngày trong tháng. Ngân sách tháng = KPI doanh thu × tỉ lệ Ads/Doanh thu mục tiêu (config/ads_report.yaml) khi chưa ghi sẵn.
 - Ads / Doanh thu = chi phí ads lũy kế ÷ doanh thu toàn chuỗi cùng kỳ (doanh thu như mục Doanh thu ở trên). "1đ ads → Xđ doanh thu" là nghịch đảo. Đây KHÔNG phải ROAS: doanh thu không gắn được với từng chiến dịch.
+- Riêng ads ucav và ads mupi: CR1 = tin nhắn ÷ lượt nhấp vào liên kết (bài Mess); CR2 = đơn chốt ÷ tin nhắn; chi phí / đơn = chi tiêu ÷ đơn chốt; đơn chốt và doanh thu tạm lấy từ "Lượt mua" Meta ghi nhận. Ngưỡng ucav theo từng kênh (config/ads_ucav.yaml), nhóm B2B ROH có ngưỡng riêng; bài chạy dưới 3 ngày là "máy đang học", không chấm. Mupi chưa có ngưỡng.
 - Nhóm nội dung (Không gian, Chi nhánh, Sản phẩm, Workshop, Mùa & ưu đãi, Khác) xếp theo từ khoá trong tên bài, cấu hình ở config/ads_report.yaml.
 
 ## Mục tiêu (Target)

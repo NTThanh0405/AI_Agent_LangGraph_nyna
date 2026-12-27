@@ -43,6 +43,10 @@ class AdRow:
     messages: float = 0.0
     ig_visits: Optional[float] = None   # None = tab không có cột này
     clicks_estimated: bool = False      # click suy ra từ chi tiêu ÷ CPC (tab không có cột click)
+    link_clicks: float = 0.0            # nhấp vào liên kết (mẫu số CR1)
+    purchases: float = 0.0              # "Lượt mua" Meta ghi nhận
+    purchase_value: float = 0.0
+    follows: Optional[float] = None     # None = tab không có cột / ô để trống (chưa nhập)
     date_code: str = ""                 # mã ngày trong tên chiến dịch (vd "30.11"); "" nếu tên không đúng mẫu
 
 
@@ -53,6 +57,7 @@ class AdsData:
     thresholds_source: str              # "sheet" | "config"
     read_at: Optional[datetime] = None
     warnings: list[str] = field(default_factory=list)
+    follows: dict[date, float] = field(default_factory=dict)   # ngày -> follow Instagram mới (chỉ ngày đã nhập)
 
     @property
     def last_day(self) -> Optional[date]:
@@ -209,21 +214,34 @@ def parse_report_tab(rows: list[list[str]], *, page: str, tab: str, cfg: AdsConf
         for n, row, mp in g[5]:
             name = _cell(row, mp["chien_dich"])
             ad_type, post = classify_campaign(name, cfg)
+            kind = cfg.ad_types.get(ad_type)
+            row_page = (kind.page if kind else "") or page
+            ad_type = (kind.group_as if kind else "") or ad_type
             spend = _num(row, mp["chi_tieu"])
             clicks, est = _num(row, mp.get("click")), False
             if "click" not in mp:
                 cpc = _num(row, mp.get("cpc"))
                 clicks, est = (float(round(spend / cpc)) if spend > 0 and cpc > 0 else 0.0), True
             out.append(AdRow(
-                ngay=day, page=page, campaign=name, ad_type=ad_type, post=post, group=content_group(post, cfg),
+                ngay=day, page=row_page, campaign=name, ad_type=ad_type, post=post, group=content_group(post, cfg),
                 spend=spend, impressions=_num(row, mp.get("hien_thi")), reach=_num(row, mp.get("tiep_can")),
                 clicks=clicks, engagement=_num(row, mp.get("tuong_tac")), messages=_num(row, mp.get("tin_nhan")),
                 ig_visits=_num(row, mp["luot_ig"]) if "luot_ig" in mp else None, clicks_estimated=est,
+                link_clicks=_num(row, mp.get("link_click")), purchases=_num(row, mp.get("don")),
+                purchase_value=_num(row, mp.get("gia_tri_don")), follows=parse_number(_cell(row, mp.get("follow"))),
                 date_code=campaign_date_code(name, cfg),
             ))
     if mapping is None:
         warnings.append(f"tab {tab}: không tìm thấy dòng tiêu đề (cần cột ngày, tên chiến dịch, chi tiêu)")
     return out, warnings
+
+
+def follows_by_day(rows: list[AdRow]) -> dict[date, float]:
+    out: dict[date, float] = {}
+    for r in rows:
+        if r.follows is not None:
+            out[r.ngay] = out.get(r.ngay, 0.0) + r.follows
+    return out
 
 
 # ----------------------------------------------------------------------------- tab ngưỡng
@@ -299,7 +317,7 @@ async def load_ads_data(cfg: AdsConfig, today: date) -> AdsData:
     tabs = getattr(conn, "tabs", None)
     if tabs is None:
         raise AdsDataError(f"khối '{cfg.scope}' không phải Google Sheet")
-    names = list(cfg.tabs) + ([cfg.thresholds_tab] if cfg.thresholds_tab else [])
+    names = list(cfg.tabs) + ([t for t in (cfg.thresholds_tab, cfg.follow_tab) if t])
     missing = [t for t in names if t not in tabs]
     if missing:
         raise AdsDataError(f"config/scopes.yaml chưa khai báo tab {', '.join(missing)} của khối '{cfg.scope}'")
@@ -330,6 +348,17 @@ async def load_ads_data(cfg: AdsConfig, today: date) -> AdsData:
         data.warnings.extend(warns)
     if not ok_tabs:
         raise AdsDataError("không đọc được tab báo cáo nào: " + "; ".join(data.warnings))
+
+    if cfg.follow_tab:
+        rows, _, err = by_tab[cfg.follow_tab]
+        if err:
+            data.warnings.append(f"không đọc được tab {cfg.follow_tab} (lượt follow): {err}")
+        else:   # chỉ lấy cột follow; dòng của tab này trùng tab báo cáo nên không cộng vào data.rows
+            parsed, _ = parse_report_tab(rows, page=next(iter(cfg.tabs.values())), tab=cfg.follow_tab, cfg=cfg,
+                                         today=today)
+            data.follows = follows_by_day(parsed)
+    else:
+        data.follows = follows_by_day(data.rows)
 
     th = {}
     if cfg.thresholds_tab:

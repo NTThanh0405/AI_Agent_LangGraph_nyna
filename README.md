@@ -296,9 +296,14 @@ Cùng file sheet có các tab báo cáo Meta Ads theo ngày × chiến dịch do
 FB Hà Nội, `ads_sg` FB Sài Gòn, `ads_ig` Instagram) và tab ngưỡng hợp lý của Marketing (`ads_nguong`). Chỉ cần
 **một** link/ID cho cả file (`ADS_SHEET_ID`); từng tab khai báo `gid` trong `config/scopes.yaml`.
 
-- Hỏi đáp: tool `ads_performance` ("hôm qua chạy ads hết bao nhiêu?", "chi phí ads tháng này so với ngân sách?").
+- **Ba nhãn: `ads coffee`, `ads ucav`, `ads mupi`.** Người dùng phải nói rõ nhãn; chưa nói thì bot hỏi lại, không tự chọn.
+  Chỉ gõ "ads ucav" thì bot hỏi cần dashboard hay số liệu. Nhận diện bằng code (`app/agent/ads_brand.py`).
+  UCAV đọc tab `ads_ucav` (đã gồm bài IG; tab `ads_ucav_ig` chỉ lấy lượt follow), MupiLand đọc tab `ads_mupiland`.
+  Cấu hình: `config/ads_ucav.yaml`, `config/ads_mupi.yaml` (ngưỡng, kế hoạch/ngày, nhóm nội dung; tự nạp).
+- Hỏi đáp: tool `ads_performance` ("hôm qua ads coffee hết bao nhiêu?", "chi phí ads ucav tháng này?").
   Không nêu ngày = ngày trọn vẹn mới nhất (hôm nay đang chạy dở thì lấy hôm qua).
-- Dashboard: trang `chi_phi_ads` ("dashboard ads", "dashboard chi phí quảng cáo tháng 11", cả qua `/dashboard`):
+- Dashboard: trang `chi_phi_ads` ("dashboard ads coffee", "dashboard ads ucav tháng 11", cả qua `/dashboard`).
+  UCAV và MupiLand: trang Hằng ngày, Theo tuần, Tổng quan tháng (`ads_house.py` + `ads_house_template.py`). Coffee:
   trang Tổng quan tháng (lũy kế so với ngân sách/kế hoạch, dự báo, 6 tháng theo page, Ads / Doanh thu, nhóm nội
   dung, cảnh báo) và trang Hằng ngày (chọn ngày, lọc page / loại ads / nhóm nội dung). Dựng bằng code, không tốn token.
 - Cấu hình `config/ads_report.yaml` (**tự nạp**, không cần restart): tên cột, loại ads (TT/Mess/IG) và kết quả
@@ -658,6 +663,7 @@ CLOUDFLARED_IMAGE_TAG=latest         # nên ghim phiên bản đang chạy ổn
 |---|---|---|
 | `config/agents.yaml` | Model, `effort`, `max_steps`, timeout, `max_tokens` từng agent; `coder.fast_model` / `fast_effort` (đường rẻ khi có `ready_tool`); `max_handoffs` | Restart |
 | `config/scopes.yaml` | Khối dữ liệu, quyền mặc định theo role, connector API (Google Sheet `ads_sheet`; HTTP mẫu) | Restart |
+| `config/ads_ucav.yaml`, `config/ads_mupi.yaml` | Báo cáo ads UCAV / MupiLand: cột, loại ads, nhóm nội dung, ngưỡng theo kênh, kế hoạch/ngày | Tự nạp |
 | `config/ads_report.yaml` | Báo cáo chi phí Ads: cột, loại ads, page, nhóm nội dung, ngưỡng dự phòng, ngân sách / KPI tháng | Tự nạp |
 | `config/reports.yaml` | Mẫu báo cáo sáng trong git (`managers: {}`) | — |
 | `config/reports.local.yaml` | Báo cáo sáng thật: ai nhận (Telegram ID), mục nào, mấy giờ (không commit) | Tự nạp trong 1 phút (tạo lần đầu: restart) |
@@ -734,6 +740,7 @@ pytest
 | `test_guard.py` | SQL tấn công, schema mặc định, chỉ cho SELECT |
 | `test_permissions.py`, `test_scopes.py` | Quyền theo role và khối dữ liệu |
 | `test_sheet_tools.py`, `test_api_tools.py` | Tool đọc Google Sheet (lọc, cộng, cache, quyền, service account) và tool gọi API HTTP; không gọi mạng thật |
+| `test_ads_house.py` | Ads UCAV / MupiLand: nhận nhãn và hỏi lại, cấu hình, payload, báo cáo chữ, JS của dashboard chạy bằng node |
 | `test_ads.py` | Chi phí Ads: cấu hình, đọc tab Adsplus (ngày trùng, năm, 2 dòng tiêu đề, click ước tính), ngưỡng, chỉ số + cảnh báo so với số mẫu của Marketing, báo cáo chữ, dashboard `chi_phi_ads`, đường tắt |
 | `test_nvl_access.py` | Chặn `nvl_raw` (guard + quyền), quyền khối `nvl`, `list_tables`, tool `nvl_report`, coder nhận `nvl_context.md` |
 | `test_boss_manager_commands.py` | Lệnh quản trị, `/capquyen`, `/thuhoi`, `/quyen` |

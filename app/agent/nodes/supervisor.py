@@ -14,6 +14,7 @@
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 
+from app.agent import ads_brand
 from app.agent.models import AgentsConfig, load_agents_config
 from app.agent.nodes import router_rules
 from app.agent.nodes._common import last_human_text
@@ -59,7 +60,16 @@ async def supervisor_node(state: dict, config: RunnableConfig) -> dict:
         update["deep_pending"] = False
         state = {**state, **update}
         # đường tắt chỉ xét ở lần đầu của lượt
-        rule = router_rules.match_rule(last_human_text(state["messages"]))
+        text = last_human_text(state["messages"])
+        # trả lời câu hỏi lại về nhãn ads ("ucav") -> ghép với câu gốc; ghép ra "dashboard ads ucav" thì dựng ngay
+        merged = ads_brand.merge_reply(state["messages"])
+        if merged and router_rules.match_rule(merged) == "dashboard":
+            return {**update, "next_agent": "dashboard", "brief": router_rules.dashboard_brief(merged)}
+        scopes = (config.get("configurable") or {}).get("user_scopes")
+        kind = ads_brand.ask_kind(text) if update["may_clarify"] and not merged and (scopes is None or "ads" in scopes) else None
+        if kind:  # chỉ gõ "ads ucav": hỏi cần dashboard hay số liệu
+            return {**update, "next_agent": END_MARK, "clarify_asked": True, "messages": [AIMessage(content=kind)]}
+        rule = router_rules.match_rule(text)
         if rule == "smalltalk":
             return {**update, "next_agent": "chat", "brief": {"question": last_human_text(state["messages"]), "intent": "other"}}
         if rule == "report" and not update["deep"]:  # /suyluan: không dùng báo cáo dựng sẵn

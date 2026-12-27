@@ -11,13 +11,16 @@ import logging
 from datetime import date, datetime, timedelta
 from typing import Optional
 
+from app.agent.ads_brand import ASK_BRAND
 from app.agent.tools import ads_metrics as M
 from app.agent.tools import dashboard_tools as T
 from app.agent.tools.ads_config import AdsConfigError
 from app.agent.tools.ads_data import AdsDataError
+from app.agent.tools.ads_house import build_house_payload
+from app.agent.tools.ads_house_template import render_house_html
 from app.agent.tools.ads_template import render_ads_html
 from app.agent.tools.ads_tools import (
-    FEE_NOTE, HISTORY_MONTHS, AdsAccessDenied, AdsContext, default_day, load_ads_context,
+    FEE_NOTE, HISTORY_MONTHS, AdsAccessDenied, AdsContext, _has_scope, default_day, load_ads_context,
 )
 from app.config import get_settings
 
@@ -25,6 +28,12 @@ logger = logging.getLogger(__name__)
 
 PAGE_NAME = "chi_phi_ads"
 PAGE_TITLE = "Chi phí Ads"
+# Các trang bên trong dashboard của từng nhãn, để mô tả trong câu trả lời.
+INNER_PAGES = {
+    "coffee": "Tổng quan tháng và Hằng ngày (chọn ngày, lọc page / loại ads / nhóm nội dung)",
+    "ucav": "Hằng ngày, Theo tuần và Tổng quan tháng (lọc Facebook / Instagram)",
+    "mupi": "Hằng ngày, Theo tuần và Tổng quan tháng (lọc Facebook / Instagram)",
+}
 
 
 def _r(x: float) -> float:
@@ -104,14 +113,22 @@ def build_payload(ctx: AdsContext, as_of: date, *, generated: str = "", expires:
     }
 
 
-async def build_ads_dashboard(period_end: Optional[date] = None, *, user_id, role) -> T.PresetDashboard:
-    """Dựng dashboard chi phí Ads; không raise (lỗi -> PresetDashboard(ok=False, message=...))."""
+async def ask_brand(*, user_id, role) -> str:
+    """Câu hỏi lại khi người dùng xin dashboard ads mà chưa nói nhãn; không có quyền khối ads thì báo thẳng."""
+    if not await _has_scope("ads", role, user_id):
+        return "Người hỏi không có quyền xem khối ads (chi phí quảng cáo)."
+    return ASK_BRAND
+
+
+async def build_ads_dashboard(period_end: Optional[date] = None, *, user_id, role,
+                              brand: str) -> T.PresetDashboard:
+    """Dựng dashboard chi phí Ads của một nhãn (coffee | ucav | mupi); không raise (lỗi -> PresetDashboard(ok=False, message=...))."""
     s = get_settings()
     if not s.dashboard_base_url:
         return T.PresetDashboard(False, "Chưa cấu hình DASHBOARD_BASE_URL nên chưa tạo được dashboard.")
     try:
         today = T.VN_TODAY()
-        ctx = await load_ads_context(user_id=user_id, role=role, today=today)
+        ctx = await load_ads_context(user_id=user_id, role=role, today=today, brand=brand)
         last = ctx.data.last_day
         if last is None:
             return T.PresetDashboard(False, "Sheet báo cáo ads chưa có dòng số liệu nào nên chưa dựng được dashboard.")
@@ -119,9 +136,15 @@ async def build_ads_dashboard(period_end: Optional[date] = None, *, user_id, rol
         if period_end and period_end < min(r.ngay for r in ctx.data.rows):
             return T.PresetDashboard(False, f"Sheet báo cáo ads không có số liệu đến {period_end:%d/%m/%Y}.")
         now = datetime.now(T.VN_TZ)
-        payload = build_payload(ctx, as_of, generated=now.strftime("%H:%M %d/%m/%Y"),
-                                expires=(now + timedelta(hours=s.dashboard_ttl_hours)).strftime("%H:%M %d/%m/%Y"))
-        url = await T.save_html(render_ads_html(payload))
+        stamps = {"generated": now.strftime("%H:%M %d/%m/%Y"),
+                  "expires": (now + timedelta(hours=s.dashboard_ttl_hours)).strftime("%H:%M %d/%m/%Y")}
+        if brand == "coffee":
+            payload = build_payload(ctx, as_of, **stamps)
+            html = render_ads_html(payload)
+        else:
+            payload = build_house_payload(ctx.cfg, ctx.data, as_of, brand=brand, fee_note=FEE_NOTE, **stamps)
+            html = render_house_html(payload)
+        url = await T.save_html(html)
     except AdsAccessDenied as e:
         return T.PresetDashboard(False, str(e))
     except (AdsConfigError, AdsDataError) as e:
@@ -131,7 +154,8 @@ async def build_ads_dashboard(period_end: Optional[date] = None, *, user_id, rol
     except Exception as e:  # không để lỗi lạ làm sập lượt
         logger.exception("Dashboard chi phí Ads lỗi: %s", e)
         return T.PresetDashboard(False, f"Không dựng được dashboard chi phí Ads (lỗi {type(e).__name__}).")
-    logger.info("Dashboard chi phí Ads %s (user_id=%s, role=%s, tới %s, %d dòng)",
-                url.rsplit("/", 1)[-1][:8], user_id, role, as_of, len(payload["rows"]))
-    return T.PresetDashboard(True, url=url, title=PAGE_TITLE, pages=(PAGE_TITLE,), d_from=as_of.replace(day=1),
+    title = f"{PAGE_TITLE} {ctx.cfg.brand_name}"
+    logger.info("Dashboard chi phí Ads %s %s (user_id=%s, role=%s, tới %s, %d dòng)",
+                brand, url.rsplit("/", 1)[-1][:8], user_id, role, as_of, len(payload["rows"]))
+    return T.PresetDashboard(True, url=url, title=title, pages=(title,), d_from=as_of.replace(day=1),
                              d_to=as_of, ttl_hours=s.dashboard_ttl_hours)

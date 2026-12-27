@@ -1,0 +1,77 @@
+# config/ads_ucav.yaml
+# Báo cáo + dashboard CHI PHÍ ADS UCAV (NYNA House). Theo bản thiết kế "Dashboard chi phí Ads NYNA House" (24/12/2026).
+# Cùng cấu trúc với config/ads_report.yaml (ads coffee), thêm phần brand / follow_tab / plan / group_thresholds / names.
+# TỰ NẠP LẠI khi file đổi, không cần restart. Số tiền: VND. Chưa có số thì để null, không tự đoán.
+
+brand:
+  name: "UCAV"
+  source_note: "sheet NYNA x ADSPLUS, tab UCAV (đã gồm các bài IG)"
+  # Doanh thu / đơn chốt tạm lấy từ "Lượt mua" Meta ghi nhận. false = chưa dùng, dashboard ghi "Chờ dữ liệu".
+  revenue_from_purchases: true
+
+source:
+  scope: ads
+  # Tab "UCAV ( IG)" là BẢN CHÉP các dòng IG của tab UCAV (đối chiếu 27/12/2026: 488/488 dòng trùng số tiền).
+  # Chỉ khai báo tab UCAV ở đây; thêm tab IG vào tabs là CỘNG TRÙNG chi tiêu.
+  tabs:
+    ads_ucav: "UCAV FB"
+  follow_tab: ads_ucav_ig      # chỉ lấy cột "Lượt Follow" (tab UCAV không có cột này)
+  columns:
+    ngay: ["Day", "Ngày"]
+    tong_ngay: ["Tổng chi tiêu theo ngày"]
+    chien_dich: ["Campaign Name", "Tên chiến dịch"]
+    chi_tieu: ["Amount Spent", "Ngân sách chi tiêu"]
+    hien_thi: ["Impressions", "Hiển thị"]
+    tiep_can: ["Reach", "Tiếp cận"]
+    click: ["Clicks (All)", "Lượt click"]
+    link_click: ["Link Clicks", "Lượt Click vào liên kết"]
+    tuong_tac: ["Post Engagement", "Lượt tương tác"]
+    tin_nhan: ["Messaging Conversations Started", "Tin nhắn"]
+    don: ["Purchases", "Lượt mua"]
+    gia_tri_don: ["Purchases Conversion Value", "Giá trị chuyển đổi từ lượt mua"]
+    follow: ["Lượt Follow IG", "Lượt Follow"]
+
+campaign_name: {separator: "|", date_part: 3, type_part: 4, post_part: 5}
+# page: bài loại này thuộc page đó (tab UCAV gộp cả FB và IG); as: gộp vào loại nào khi thống kê.
+ad_types:
+  Mess: {label: "Tin nhắn", result: tin_nhan}
+  TT: {label: "Tương tác", result: tuong_tac}
+  "Mess - IG": {label: "Tin nhắn", result: tin_nhan, page: "UCAV IG", as: Mess}
+  IG: {label: "Instagram", result: click, page: "UCAV IG"}
+pages:
+  - {name: "UCAV FB", label: "Facebook", platform: Facebook}
+  - {name: "UCAV IG", label: "Instagram", platform: Instagram}
+
+# Viết tắt trong tên bài -> tên hiện trên dashboard.
+names:
+  NKC: "Nguyễn Khắc Cần"
+  NNKT: "Nguỵ Như Kon Tum"
+  "ROH - B2B": "ROH B2B"
+
+# Xét lần lượt, khớp nhóm đầu tiên.
+content_groups:
+  - {name: "B2B ROH", keywords: ["ROH", "doanh nghiệp"]}
+  - {name: "Công tác", keywords: ["công tác"]}
+  - {name: "Chính sách khác", keywords: ["giảm 10%", "combo", "thẻ 199k", "39k", "2xxk", "private", "boardgame"]}
+  - name: "Căn hộ – Khu vực"
+    keywords: ["NKC", "NNKT", "Kon Tum", "Trần Hưng Đạo", "Trung Yên", "Minh Khai", "Nguyễn Trãi", "Nguyên Hồng",
+               "Times City", "quận 1", "tiện ích"]
+  - {name: "Staycation", keywords: ["staycation", "homestay", "healing", "chill", "studio", "căn hộ", "hẹn hò"]}
+other_group: "Khác"
+
+# Ngưỡng [thấp, cao] theo bản thiết kế 24/12/2026 (khác tab "Thông tin các chỉ số Ads": ở đó giá tin nhắn 20–40k,
+# CTR FB 3–7%). CTR, CR1 viết bằng %. Tần suất dùng chung mọi kênh.
+thresholds:
+  Facebook: {cost_per_message: [18000, 28000], cpm: [80000, 130000], ctr: [2.8, 5], cr1: [30, 40]}
+  Instagram: {cost_per_message: [20000, 30000], cpm: [45000, 75000], ctr: [1.5, 3], cr1: [30, 50]}
+group_thresholds:              # null = giữ cận của kênh
+  "B2B ROH": {cost_per_message: [null, 35000], cr1: [22, 35]}
+frequency: [1.5, 2.5]
+learning_days: 3               # bài chạy dưới 3 ngày (máy đang học): không chấm
+
+# Kế hoạch chi tiêu mỗi ngày, áp dụng từ tháng `from`. Tháng trước đó: chưa có kế hoạch.
+plan:
+  from: "2026-12"
+  daily: {Facebook: 1200000, Instagram: 200000}
+  notes: {Instagram: "100.000đ/ngày/bài × 2 bài"}
+  tiktok: 50000                # chưa có số liệu TikTok, chỉ hiện kế hoạch
