@@ -1,0 +1,46 @@
+# config/ads_mupi.yaml
+# Báo cáo + dashboard CHI PHÍ ADS MUPILAND (NYNA House). Theo bản thiết kế "Dashboard chi phí Ads NYNA House"
+# (24/12/2026). Cấu trúc như config/ads_ucav.yaml. TỰ NẠP LẠI khi file đổi.
+# Chỉ gồm tab MUPI LAND (từ 29/09/2026). Tab MUPI (page Mupi cũ, dừng từ 15/04/2026) không thuộc dashboard này.
+
+brand:
+  name: "MupiLand"
+  source_note: "sheet NYNA x ADSPLUS, tab MUPI LAND"
+  revenue_from_purchases: false      # bản thiết kế: chờ doanh thu từ Pancake/sale
+
+source:
+  scope: ads
+  tabs:
+    ads_mupiland: "MupiLand FB"
+  columns:
+    ngay: ["Day", "Ngày"]
+    tong_ngay: ["Tổng chi tiêu theo ngày"]
+    chien_dich: ["Campaign Name", "Tên chiến dịch"]
+    chi_tieu: ["Amount Spent", "Ngân sách chi tiêu"]
+    hien_thi: ["Impressions", "Hiển thị"]
+    tiep_can: ["Reach", "Tiếp cận"]
+    click: ["Clicks (All)", "Lượt click"]
+    link_click: ["Link Clicks", "Lượt Click vào liên kết"]
+    tuong_tac: ["Post Engagement", "Lượt tương tác"]
+    tin_nhan: ["Messaging Conversations Started", "Tin nhắn"]
+    don: ["Purchases", "Lượt mua"]
+    gia_tri_don: ["Purchases Conversion Value", "Giá trị chuyển đổi từ lượt mua"]
+    follow: ["Lượt Follow IG"]
+
+campaign_name: {separator: "|", date_part: 3, type_part: 4, post_part: 5}
+ad_types:
+  Mess: {label: "Tin nhắn", result: tin_nhan}
+  "Mess - IG": {label: "Tin nhắn", result: tin_nhan, page: "MupiLand IG", as: Mess}
+  IG: {label: "Instagram", result: click, page: "MupiLand IG"}
+  Follow: {label: "Follow / like page", result: click}
+pages:
+  - {name: "MupiLand FB", label: "Facebook", platform: Facebook}
+  - {name: "MupiLand IG", label: "Instagram", platform: Instagram}
+
+content_groups: []
+other_group: "Staycation"            # hiện mọi bài MupiLand cùng một nhóm
+
+# Marketing CHƯA chốt ngưỡng và kế hoạch cho MupiLand: dashboard không tô màu, không cảnh báo. Có số thì thêm mục
+# thresholds / frequency / plan như config/ads_ucav.yaml.
+thresholds: {}
+learning_days: 3

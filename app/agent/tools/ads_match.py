@@ -2,10 +2,12 @@
 # Nhận ra câu hỏi đang nói về một CHIẾN DỊCH quảng cáo (tên bài trong sheet báo cáo ads), để Analyst không coi nó là
 # món / nhóm món trên POS. Đối chiếu bằng code, không qua LLM: so theo từ, không phân biệt hoa thường / dấu / emoji.
 
+import asyncio
 import logging
 import re
 from typing import Iterable, Optional
 
+from app.agent.ads_brand import BRANDS
 from app.agent.tools.ads_data import fold
 from app.agent.tools.ads_tools import load_ads_context
 
@@ -84,22 +86,33 @@ def match_campaigns(question: str, names: Iterable[str]) -> list[str]:
     return [n for n, w in found.items() if not any(len(o) > len(w) and contains(o, w) for o in found.values())]
 
 
-async def detect_campaigns(question: str, *, user_id, role: Optional[str]) -> tuple[list[str], bool]:
-    """(chiến dịch được nhắc, cần hỏi lại không). Không có quyền khối ads / không đọc được sheet -> rỗng (không raise)."""
-    if not may_mention_campaign(question):
-        return [], False
+async def _names(brand: str, *, user_id, role: Optional[str]) -> list[str]:
+    """Tên bài của một nhãn, mới nhất trước; không có quyền / không đọc được sheet -> rỗng (không raise)."""
     try:
-        ctx = await load_ads_context(user_id=user_id, role=role, with_revenue=False)
-        # mới nhất trước, để danh sách liệt kê ưu tiên chiến dịch đang chạy
-        names = [r.post for r in sorted(ctx.data.rows, key=lambda r: r.ngay, reverse=True)]
-        full = match_campaigns(question, names)
-        if full:
-            return full, False
-        hits, ask = partial_campaigns(question, names)
-        return sorted(hits, key=names.index), ask
+        ctx = await load_ads_context(user_id=user_id, role=role, with_revenue=False, brand=brand)
+        return [r.post for r in sorted(ctx.data.rows, key=lambda r: r.ngay, reverse=True)]
     except Exception as e:
-        logger.info("Không đối chiếu được tên chiến dịch ads: %s", type(e).__name__)
-        return [], False
+        logger.info("Không đối chiếu được tên chiến dịch ads %s: %s", brand, type(e).__name__)
+        return []
+
+
+async def detect_campaigns(question: str, *, user_id, role: Optional[str],
+                           brands: Iterable[str] = ()) -> tuple[list[str], bool, list[str]]:
+    """(chiến dịch được nhắc, cần hỏi lại không, các nhãn có chiến dịch đó). brands: nhãn người hỏi đã nêu; chưa nêu
+    thì tìm ở mọi nhãn khi câu hỏi nói về quảng cáo, còn không chỉ tìm ở ads coffee (tên bài UCAV hay trùng tên khu
+    vực của cửa hàng: "Trần Hưng Đạo", "Nguyễn Trãi")."""
+    brands = list(brands)
+    if not brands and not may_mention_campaign(question):
+        return [], False, []
+    if not brands:
+        brands = list(BRANDS) if _ADS_CUE.search(" ".join(words(question))) else ["coffee"]
+    by_brand = dict(zip(brands, await asyncio.gather(*(_names(b, user_id=user_id, role=role) for b in brands))))
+    names = [n for b in brands for n in by_brand[b]]
+    hits, ask = match_campaigns(question, names), False
+    if not hits:
+        hits, ask = partial_campaigns(question, names)
+        hits = sorted(hits, key=names.index)
+    return hits, ask, [b for b in brands if set(by_brand[b]) & set(hits)]
 
 
 def which_campaign(names: list[str], *, sales: bool) -> str:

@@ -16,12 +16,14 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from app.agent import scopes as _scopes
+from app.agent.ads_brand import ASK_BRAND, BRANDS
 from app.agent.periods import Period, PeriodError, resolve_period, today_local
 from app.agent.permissions import PermissionDenied
 from app.agent.tools import ads_metrics as M
 from app.agent.tools._queries import QueryFailed, run_query_file
 from app.agent.tools.ads_config import AdsConfig, AdsConfigError, load_ads_config
 from app.agent.tools.ads_data import AdRow, AdsData, AdsDataError, load_ads_data
+from app.agent.tools.ads_house import build_house_text
 from app.agent.tools.sql_tools import _caller
 
 logger = logging.getLogger(__name__)
@@ -86,16 +88,16 @@ async def load_revenue(as_of: date, *, role: Optional[str], user_id) -> tuple[di
 
 
 async def load_ads_context(*, user_id, role: Optional[str], today: Optional[date] = None,
-                           with_revenue: bool = True) -> AdsContext:
-    """Cấu hình + số liệu ads (+ doanh thu). Raise AdsAccessDenied / AdsConfigError / AdsDataError."""
-    cfg = load_ads_config()
+                           with_revenue: bool = True, brand: str = "coffee") -> AdsContext:
+    """Cấu hình + số liệu ads của một nhãn (+ doanh thu dwh, chỉ ads coffee). Raise AdsAccessDenied / AdsConfigError / AdsDataError."""
+    cfg = load_ads_config(brand=brand)
     if not await _has_scope(cfg.scope, role, user_id):
         raise AdsAccessDenied(f"Người hỏi không có quyền xem khối {cfg.scope} (chi phí quảng cáo).")
     today = today or today_local()
     data = await load_ads_data(cfg, today)
     ctx = AdsContext(cfg, data)
     as_of = default_day(data, today)
-    if with_revenue and as_of:
+    if with_revenue and as_of and brand == "coffee":
         ctx.revenue, ctx.revenue_note = await load_revenue(as_of, role=role, user_id=user_id)
         ctx.revenue_as_of = as_of
     return ctx
@@ -358,13 +360,15 @@ def build_campaign_text(ctx: AdsContext, campaign: str, start: date, end: date,
 # ----------------------------------------------------------------------------- tool
 
 @tool
-async def ads_performance(config: RunnableConfig, period_text: str = "", campaign: str = "") -> str:
-    """Chi phí và hiệu quả QUẢNG CÁO META (Facebook + Instagram) của NYNA Coffee theo ngày × chiến dịch, từ báo cáo
+async def ads_performance(config: RunnableConfig, period_text: str = "", campaign: str = "", brand: str = "") -> str:
+    """Chi phí và hiệu quả QUẢNG CÁO META (Facebook + Instagram) của MỘT nhãn theo ngày × chiến dịch, từ báo cáo
     Adsplus trong Google Sheet: chi tiêu, CPM, CPC, CTR, tin nhắn & giá tin nhắn, tương tác & giá tương tác, chi phí
     / lượt truy cập trang IG, chấm Đạt/Tốt/Xấu theo ngưỡng hợp lý của Marketing, chiến dịch ngoài ngưỡng (cảnh báo),
     theo page / loại ads (TT, Mess, IG) / nhóm nội dung, lũy kế tháng so với ngân sách + dự báo cả tháng, Ads /
     Doanh thu, chi phí 6 tháng gần nhất theo page.
 
+    - brand (BẮT BUỘC): coffee | ucav | mupi, lấy từ ads_brands trong bản tóm tắt; nhiều nhãn thì gọi mỗi nhãn một lần,
+      không cộng các nhãn với nhau. Người dùng chưa nói nhãn thì hỏi lại, KHÔNG tự chọn. ucav và mupi có thêm CR1, CR2, đơn.
     - period_text: cụm thời gian người dùng nói ("hôm qua", "tuần này", "tháng 11", "từ 01/12/2026 đến 07/12/2026").
       Bỏ trống = NGÀY TRỌN VẸN CÓ SỐ LIỆU MỚI NHẤT (thường là hôm qua; báo cáo một ngày, so với hôm trước). Kỳ một ngày cũng so với hôm trước.
     - campaign: tên một chiến dịch / "danh mục" quảng cáo người dùng hỏi (vd "Đặt phòng private boardgame"); có thì
@@ -372,8 +376,13 @@ async def ads_performance(config: RunnableConfig, period_text: str = "", campaig
     Dùng đúng số tool trả về, không tự cộng lại. Chi tiêu chưa gồm phí Adsplus 15% + VAT 8%.
     """
     user_id, role = _caller(config)
+    brand = (brand or "").strip().lower()
+    if brand not in BRANDS:
+        if not await _has_scope("ads", role, user_id):
+            return "Người hỏi không có quyền xem khối ads (chi phí quảng cáo)."
+        return f"CHƯA RÕ NHÃN, chưa lấy số liệu. Hãy hỏi lại người dùng: {ASK_BRAND}"
     try:
-        ctx = await load_ads_context(user_id=user_id, role=role)
+        ctx = await load_ads_context(user_id=user_id, role=role, brand=brand)
     except AdsAccessDenied as e:
         return str(e)
     except AdsConfigError as e:
@@ -396,7 +405,11 @@ async def ads_performance(config: RunnableConfig, period_text: str = "", campaig
         except PeriodError as e:
             return f"Không hiểu khoảng thời gian '{text}': {e}. Hãy viết dạng 'từ DD/MM/YYYY đến DD/MM/YYYY'."
         start, end = p.start, p.end
-    logger.info("ads_performance %s–%s (user_id=%s, role=%s)", start, end, user_id, role)
+    logger.info("ads_performance %s %s–%s (user_id=%s, role=%s)", brand, start, end, user_id, role)
+    if brand != "coffee":
+        out = build_house_text(ctx.cfg, ctx.data, start, end, fee_note=FEE_NOTE, campaign=(campaign or "").strip(),
+                               today=today)
+        return out if len(out) <= MAX_OUTPUT_CHARS else out[:MAX_OUTPUT_CHARS] + "\n...(cắt bớt)"
     if (campaign or "").strip():
         return build_campaign_text(ctx, campaign.strip(), start, end, today=today)
     return build_report_text(ctx, start, end, asked_period=text, today=today)

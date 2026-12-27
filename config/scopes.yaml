@@ -77,6 +77,21 @@ connectors:
         description: >-
           Ngưỡng hợp lý (ước lượng kết quả tối ưu) của Marketing cho từng thương hiệu (TRAVEL, COFFEE, UCAV) và
           nền tảng: CPM, CTR, CPC, giá tương tác, giá tin nhắn, chi phí / lượt truy cập trang Instagram.
+      # Ads UCAV và MupiLand (NYNA House): config/ads_ucav.yaml, config/ads_mupi.yaml.
+      ads_ucav:
+        gid: 1194283494
+        description: >-
+          Báo cáo Meta Ads hằng ngày của UCAV (căn hộ, homestay), gồm CẢ bài Facebook và Instagram ("IG", "Mess - IG").
+          Chỉ số đã tính sẵn: dùng tool ads_performance với brand = ucav.
+      ads_ucav_ig:
+        gid: 1982259108
+        description: >-
+          Bản chép các dòng Instagram của tab ads_ucav, thêm cột Lượt Follow. KHÔNG cộng với ads_ucav (trùng tiền).
+      ads_mupiland:
+        gid: 803463487
+        description: >-
+          Báo cáo Meta Ads hằng ngày của MupiLand (từ 29/09/2026), Facebook và Instagram. Chỉ số đã tính sẵn: dùng
+          tool ads_performance với brand = mupi.
       ads_tong_hop:
         gid: 388932912
         description: >-

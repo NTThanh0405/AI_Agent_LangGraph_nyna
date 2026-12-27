@@ -1,5 +1,6 @@
 # app/agent/tools/ads_config.py
-# Nạp config/ads_report.yaml (cấu hình báo cáo + dashboard chi phí Ads Meta). Tự nạp lại khi file đổi (mtime).
+# Nạp cấu hình báo cáo + dashboard chi phí Ads Meta, mỗi nhãn một file: config/ads_report.yaml (ads coffee),
+# config/ads_ucav.yaml, config/ads_mupi.yaml. Tự nạp lại khi file đổi (mtime).
 # File sai: giữ bản đã nạp trước đó (lần đầu sai thì raise AdsConfigError để tool báo rõ). Không bao giờ tự đoán
 # KPI / ngân sách / ngưỡng: thiếu = None.
 
@@ -16,13 +17,15 @@ import yaml
 log = logging.getLogger(__name__)
 
 ADS_CONFIG_PATH = Path(os.environ.get("ADS_REPORT_CONFIG", "config/ads_report.yaml"))
+BRAND_PATHS = {"coffee": ADS_CONFIG_PATH, "ucav": Path("config/ads_ucav.yaml"), "mupi": Path("config/ads_mupi.yaml")}
 _MONTH_KEY = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 FIELDS = ("ngay", "tong_ngay", "chien_dich", "chi_tieu", "hien_thi", "tiep_can", "click", "tuong_tac", "tin_nhan",
-          "luot_ig", "cpc")
+          "luot_ig", "cpc", "link_click", "don", "gia_tri_don", "follow")
 REQUIRED_FIELDS = ("ngay", "chien_dich", "chi_tieu")
 RESULT_FIELDS = ("tuong_tac", "tin_nhan", "luot_ig", "click")
 PLATFORMS = ("Facebook", "Instagram")
-THRESHOLD_KEYS = ("cpm", "ctr", "cpc", "cost_per_engagement", "cost_per_message", "cost_per_ig_visit")
+THRESHOLD_KEYS = ("cpm", "ctr", "cpc", "cost_per_engagement", "cost_per_message", "cost_per_ig_visit",
+                  "cr1")
 
 
 class AdsConfigError(ValueError):
@@ -34,6 +37,8 @@ class AdType:
     code: str
     label: str
     result: str                       # tuong_tac | tin_nhan | luot_ig | click (chấm theo CPC)
+    page: str = ""                    # bài loại này thuộc page nào ("" = page của tab)
+    group_as: str = ""                # gộp vào loại nào khi thống kê ("" = giữ nguyên)
 
 
 @dataclass(frozen=True)
@@ -61,6 +66,19 @@ class MonthKpi:
 
 
 Range = tuple[float, float]
+OpenRange = tuple[Optional[float], Optional[float]]        # None = giữ cận của kênh
+
+
+@dataclass(frozen=True)
+class Plan:
+    """Kế hoạch chi tiêu mỗi ngày theo nền tảng, áp dụng từ tháng `since`."""
+    since: str
+    daily: dict[str, float]
+    notes: dict[str, str] = field(default_factory=dict)
+    tiktok: Optional[float] = None
+
+    def for_month(self, month: str) -> dict[str, float]:
+        return self.daily if month >= self.since else {}
 
 
 @dataclass(frozen=True)
@@ -81,6 +99,16 @@ class AdsConfig:
     thresholds: dict[str, dict[str, Range]]               # platform -> chỉ số -> (thấp, cao); dự phòng
     monthly_kpi: dict[str, MonthKpi] = field(default_factory=dict)
     revenue_sources: dict[str, dict[str, float]] = field(default_factory=dict)   # tháng -> nguồn -> KPI
+    # Riêng các nhãn NYNA House (UCAV, MupiLand); ads coffee để mặc định.
+    brand_name: str = "Coffee"
+    source_note: str = ""
+    revenue_from_purchases: bool = False
+    follow_tab: str = ""
+    names: dict[str, str] = field(default_factory=dict)
+    group_thresholds: dict[str, dict[str, OpenRange]] = field(default_factory=dict)
+    frequency: Optional[Range] = None
+    learning_days: int = 0
+    plan: Optional[Plan] = None
 
     def month_kpi(self, month: str) -> Optional[MonthKpi]:
         return self.monthly_kpi.get(month)
@@ -116,6 +144,41 @@ def _range(raw, where: str) -> Range:
             or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in raw) or raw[0] > raw[1]):
         raise AdsConfigError(f"{where}: phải là [thấp, cao]")
     return float(raw[0]), float(raw[1])
+
+
+def _open_range(raw, where: str) -> OpenRange:
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        raise AdsConfigError(f"{where}: phải là [thấp, cao]")
+    lo, hi = _num(raw[0], where), _num(raw[1], where)
+    if lo is not None and hi is not None and lo > hi:
+        raise AdsConfigError(f"{where}: phải là [thấp, cao]")
+    return lo, hi
+
+
+def _table(raw, where: str) -> dict:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise AdsConfigError(f"{where}: phải là bảng")
+    return raw
+
+
+def _parse_plan(raw) -> Optional[Plan]:
+    p = _table(raw, "plan")
+    if not p:
+        return None
+    since = _str(p.get("from"), "plan.from")
+    if not _MONTH_KEY.match(since):
+        raise AdsConfigError('plan.from: dạng "YYYY-MM"')
+    daily = {}
+    for platform, v in _table(p.get("daily"), "plan.daily").items():
+        if platform not in PLATFORMS:
+            raise AdsConfigError(f"plan.daily.{platform}: Facebook hoặc Instagram")
+        n = _num(v, f"plan.daily.{platform}")
+        if n:
+            daily[platform] = n
+    notes = {str(k): _str(v, f"plan.notes.{k}") for k, v in _table(p.get("notes"), "plan.notes").items()}
+    return Plan(since, daily, notes, _num(p.get("tiktok"), "plan.tiktok"))
 
 
 def parse_ads_config(data) -> AdsConfig:
@@ -160,7 +223,9 @@ def parse_ads_config(data) -> AdsConfig:
         result = _str(v.get("result"), f"{w}.result")
         if result not in RESULT_FIELDS:
             raise AdsConfigError(f"{w}.result: một trong {', '.join(RESULT_FIELDS)}")
-        ad_types[str(code)] = AdType(str(code), _str(v.get("label"), f"{w}.label"), result)
+        ad_types[str(code)] = AdType(str(code), _str(v.get("label"), f"{w}.label"), result,
+                                     _str(v.get("page"), f"{w}.page", required=False),
+                                     _str(v.get("as"), f"{w}.as", required=False))
     if not ad_types:
         raise AdsConfigError("ad_types: cần ít nhất một loại")
 
@@ -178,6 +243,12 @@ def parse_ads_config(data) -> AdsConfig:
     for t, pg in tabs.items():
         if pg not in pages:
             raise AdsConfigError(f"source.tabs.{t}: page '{pg}' chưa khai báo trong pages")
+
+    for t in ad_types.values():
+        if t.page and t.page not in pages:
+            raise AdsConfigError(f"ad_types.{t.code}.page: page '{t.page}' chưa khai báo trong pages")
+        if t.group_as and t.group_as not in ad_types:
+            raise AdsConfigError(f"ad_types.{t.code}.as: loại '{t.group_as}' chưa khai báo")
 
     groups = []
     for i, g in enumerate(data.get("content_groups") or []):
@@ -231,6 +302,16 @@ def parse_ads_config(data) -> AdsConfig:
             if kpi is not None:
                 sources[month][_str(it.get("name"), f"{w}.name")] = kpi
 
+    group_th = {str(g): {str(k): _open_range(v, f"group_thresholds.{g}.{k}")
+                         for k, v in _table(m, f"group_thresholds.{g}").items()}
+                for g, m in _table(data.get("group_thresholds"), "group_thresholds").items()}
+    for g, m in group_th.items():
+        if g not in {x.name for x in groups} or any(k not in THRESHOLD_KEYS for k in m):
+            raise AdsConfigError(f"group_thresholds.{g}: nhóm hoặc chỉ số chưa khai báo")
+    learning = _num(data.get("learning_days"), "learning_days") or 0
+    brand = _table(data.get("brand"), "brand")
+    freq = data.get("frequency")
+
     return AdsConfig(
         scope=_str(src.get("scope", "ads"), "source.scope"), tabs=tabs,
         thresholds_tab=_str(src.get("thresholds_tab"), "source.thresholds_tab", required=False),
@@ -238,32 +319,42 @@ def parse_ads_config(data) -> AdsConfig:
         columns=columns, separator=sep, date_part=date_part, type_part=type_part, post_part=post_part, ad_types=ad_types, pages=pages,
         groups=tuple(groups), other_group=_str(data.get("other_group", "Khác"), "other_group"),
         thresholds=thresholds, monthly_kpi=monthly, revenue_sources=sources,
+        brand_name=_str(brand.get("name", "Coffee"), "brand.name"),
+        source_note=_str(brand.get("source_note"), "brand.source_note", required=False),
+        revenue_from_purchases=brand.get("revenue_from_purchases") is True,
+        follow_tab=_str(src.get("follow_tab"), "source.follow_tab", required=False),
+        names={str(k): _str(v, f"names.{k}") for k, v in _table(data.get("names"), "names").items()},
+        group_thresholds=group_th, frequency=None if freq is None else _range(freq, "frequency"),
+        learning_days=int(learning), plan=_parse_plan(data.get("plan")),
     )
 
 
 _lock = threading.Lock()
-_cache: dict = {"mtime": None, "cfg": None}
+_cache: dict[str, dict] = {}
 
 
-def load_ads_config(path: Optional[Path] = None) -> AdsConfig:
-    """Cấu hình hiện hành (nạp lại khi file đổi). Lần đầu đọc lỗi -> AdsConfigError."""
-    p = Path(path) if path else ADS_CONFIG_PATH
+def load_ads_config(path: Optional[Path] = None, *, brand: str = "coffee") -> AdsConfig:
+    """Cấu hình hiện hành của một nhãn (nạp lại khi file đổi). Lần đầu đọc lỗi -> AdsConfigError."""
+    if path is None and brand not in BRAND_PATHS:
+        raise AdsConfigError(f"nhãn ads lạ '{brand}' (có: {', '.join(BRAND_PATHS)})")
+    p = Path(path) if path else BRAND_PATHS[brand]
     with _lock:
+        hit = _cache.get(brand) if path is None else None
         try:
             mtime = p.stat().st_mtime
         except OSError as e:
-            if _cache["cfg"] is not None and path is None:
-                return _cache["cfg"]
+            if hit:
+                return hit["cfg"]
             raise AdsConfigError(f"không đọc được {p}: {e}") from e
-        if path is None and _cache["cfg"] is not None and _cache["mtime"] == mtime:
-            return _cache["cfg"]
+        if hit and hit["mtime"] == mtime:
+            return hit["cfg"]
         try:
             cfg = parse_ads_config(yaml.safe_load(p.read_text(encoding="utf-8")))
         except (yaml.YAMLError, AdsConfigError, OSError) as e:
-            if path is None and _cache["cfg"] is not None:
-                log.warning("ads_report.yaml lỗi, giữ bản đã nạp trước: %s", e)
-                return _cache["cfg"]
+            if hit:
+                log.warning("%s lỗi, giữ bản đã nạp trước: %s", p, e)
+                return hit["cfg"]
             raise AdsConfigError(f"{p}: {e}") from e
         if path is None:
-            _cache.update(mtime=mtime, cfg=cfg)
+            _cache[brand] = {"mtime": mtime, "cfg": cfg}
         return cfg

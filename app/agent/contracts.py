@@ -50,6 +50,15 @@ class AnalysisBrief(_Base):
     # coder). None = đủ thông tin. Các trường khác vẫn điền theo cách hiểu hợp lý nhất (dùng khi không được hỏi lại).
     clarify_question: Optional[str] = None
 
+    # Nhãn quảng cáo người dùng nói rõ (coffee | ucav | mupi). Do code điền (ads_brand.resolve_brands), không phải LLM.
+    ads_brands: list[str] = Field(default_factory=list)
+
+    @field_validator("ads_brands")
+    @classmethod
+    def _known_brands_only(cls, v: list[str]) -> list[str]:
+        from app.agent.ads_brand import BRANDS
+        return [b for b in BRANDS if b in v]
+
     @field_validator("clarify_question", mode="before")
     @classmethod
     def _short_clarify(cls, v):

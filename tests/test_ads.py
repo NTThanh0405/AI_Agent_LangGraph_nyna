@@ -355,7 +355,8 @@ def test_ready_tool_and_page_allowed():
                                   "dashboard chi phí quảng cáo meta"])
 def test_router_shortcut_ads(text):
     assert R.match_rule(text) == "dashboard"
-    assert R.dashboard_brief(text)["dashboard_pages"] == [ADS_PAGE]
+    brief = R.dashboard_brief(text)
+    assert brief["dashboard_pages"] == [ADS_PAGE] and brief["ads_brands"] == []   # chưa nói nhãn: node sẽ hỏi lại
 
 
 def test_router_shortcut_overview_unchanged():
@@ -365,8 +366,8 @@ def test_router_shortcut_overview_unchanged():
 def test_dashboard_node_builds_ads(monkeypatch):
     seen = {}
 
-    async def fake_ads(end, *, user_id, role):
-        seen["ads"] = (end, user_id, role)
+    async def fake_ads(end, *, user_id, role, brand):
+        seen["ads"] = (end, user_id, role, brand)
         return T.PresetDashboard(True, url="https://x/a.html", title="Chi phí Ads", pages=("Chi phí Ads",),
                                  d_from=date(2026, 12, 1), d_to=date(2026, 12, 7), ttl_hours=24)
 
@@ -379,12 +380,12 @@ def test_dashboard_node_builds_ads(monkeypatch):
     monkeypatch.setattr(N.A, "build_ads_dashboard", fake_ads)
     monkeypatch.setattr(N.T, "build_preset_dashboard", fake_preset)
     monkeypatch.setattr(N.T, "VN_TODAY", lambda: TODAY)
-    state = {"brief": {"intent": "dashboard", "dashboard_pages": [ADS_PAGE]}}
+    state = {"brief": {"intent": "dashboard", "dashboard_pages": [ADS_PAGE], "ads_brands": ["coffee"]}}
     out = asyncio.run(N.dashboard_node(state, {"configurable": {"user_id": "7", "user_role": "boss"}}))
-    assert seen == {"ads": (None, "7", "boss")}
+    assert seen == {"ads": (None, "7", "boss", "coffee")}
     assert "Chi phí Ads tháng 12/2026" in out["messages"][0].content and "https://x/a.html" in out["dashboard_notes"]
 
-    state = {"brief": {"intent": "dashboard", "dashboard_pages": [ADS_PAGE, "tong_quan"],
+    state = {"brief": {"intent": "dashboard", "dashboard_pages": [ADS_PAGE, "tong_quan"], "ads_brands": ["coffee"],
                        "period_start": "2026-12-01", "period_end": "2026-12-07"}}
     out = asyncio.run(N.dashboard_node(state, {"configurable": {"user_id": "7", "user_role": "boss"}}))
     assert seen["ads"][0] == date(2026, 12, 7) and seen["preset"] == ["tong_quan"]
@@ -422,8 +423,8 @@ def test_match_campaigns(question, expected):
 def test_analyst_routes_campaign_question_to_ads(cfg, monkeypatch):
     rows = [ad_row(date(2026, 12, 21), "Đặt phòng private boardgame", 111015)]
 
-    async def fake_context(**kwargs):
-        return AT.AdsContext(cfg, AdsData(rows, {}, "config"))
+    async def fake_context(*, brand="coffee", **kwargs):
+        return AT.AdsContext(cfg, AdsData(rows if brand == "coffee" else [], {}, "config"))
 
     class Llm:
         def with_structured_output(self, schema):
@@ -438,7 +439,7 @@ def test_analyst_routes_campaign_question_to_ads(cfg, monkeypatch):
     state = {"messages": [HumanMessage(content="cho tôi dữ liệu danh mục Đặt phòng private boardgame ngày 21/12")]}
     brief = asyncio.run(analyst.analyst_node(state, {"configurable": {"user_role": "boss"}}))["brief"]
     assert brief["ready_tool"] == "ads_performance" and brief["clarify_question"] is None
-    assert brief["filters"] == {"chiến dịch": "Đặt phòng private boardgame"}
+    assert brief["filters"] == {"chiến dịch": "Đặt phòng private boardgame"} and brief["ads_brands"] == ["coffee"]
     assert brief["period_start"] == "2026-12-21"
 
 
